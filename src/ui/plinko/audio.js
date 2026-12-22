@@ -149,6 +149,15 @@ export function createAudio() {
       voice('sine', 140, 0.6, 0.4, now, pan, 40);
       voice('square', 700, 0.1, 0.12, now, pan, 1400);
     },
+    // Spikes going off: a hard bang with a boom under it, and a spray of metal after.
+    burst(x, boardWidth) {
+      if (muted || !ctx) return;
+      const now = ctx.currentTime;
+      const pan = (x / boardWidth) * 1.6 - 0.8;
+      thump(1100, 0.9, 0.16, pan);
+      voice('sine', 170, 0.7, 0.45, now, pan, 38);
+      for (let i = 0; i < 5; i++) voice('triangle', 2200 + i * 420, 0.07, 0.12, now + 0.04 + i * 0.025, pan + (i - 2) * 0.1);
+    },
     // The trigger slot's cover popping off: a low metal clank and a scrape.
     open() {
       if (muted || !ctx) return;
@@ -177,13 +186,29 @@ export function createAudio() {
       if (muted || !ctx) return;
       const now = ctx.currentTime;
       const pan = (x / boardWidth) * 1.6 - 0.8;
-      if (action === 'grab') {
+      if (action !== 'release') {
         thump(700, 0.25, 0.18, pan);
         voice('sine', 300, 0.22, 0.35, now, pan, 720);
       } else {
         thump(1500, 0.2, 0.12, pan);
         voice('triangle', 900, 0.16, 0.3, now, pan, 420);
       }
+    },
+    // The pool bubbling before a geyser: blips popping up faster and higher over its second.
+    bubble(x, boardWidth) {
+      if (muted || !ctx) return;
+      const now = ctx.currentTime;
+      const pan = (x / boardWidth) * 1.6 - 0.8;
+      for (let i = 0; i < 9; i++) voice('sine', 180 + i * 28, 0.16, 0.09, now + 1 - (1 - i / 9) ** 1.5, pan, 420 + i * 60);
+    },
+    // The geyser shooting up: a rush of water over a rising boom.
+    geyser(x, boardWidth) {
+      if (muted || !ctx) return;
+      const now = ctx.currentTime;
+      const pan = (x / boardWidth) * 1.6 - 0.8;
+      thump(900, 0.8, 0.28, pan);
+      thump(2600, 0.4, 0.28, pan);
+      voice('sine', 70, 0.6, 0.6, now, pan, 260);
     },
     win(count) {
       if (muted || !ctx) return;

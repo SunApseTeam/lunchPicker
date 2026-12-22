@@ -35,6 +35,13 @@ const SPRING_SIDE = 700;
 // On the way up from the springs a ball flies through the pegs and bumpers, for up to this long:
 // otherwise the bottom rows stop it dead and it barely rises. It meets them again on the way down.
 const SPRING_FLIGHT = 0.8;
+// The spikes of a ball dropped again: they go off against the first ball within BLAST_REACH of its
+// edge and throw everyone that close up and away, about this hard, out of a slot or off a vine
+// alike. The ball that wore them only kicks up a little, so it can drop into the place it cleared.
+const BLAST_REACH = 12;
+const BLAST_UP = 1000;
+const BLAST_SIDE = 800;
+const BLAST_RECOIL = 260;
 // Bumper kicks and peg scatter set how wild a path looks. Tuned on single drops: about five
 // sharp left-right reversals per drop and 1.3 board widths of sideways travel, while the landing
 // slot stays unrelated to where the ball was dropped.
@@ -79,6 +86,8 @@ const LID_FRICTION = 0.02;
 // VINE_HOLD, and leaps off: VINE_FLING times its speed plus VINE_LEAP onward and upward, at most
 // VINE_LEAP_MOST fast and VINE_LEAP_UP upward, or a hard swing would throw it off the board. Then it
 // catches no vine for VINE_REST, and not the same one again for VINE_REGRAB, and none while rising.
+// A ball that runs into another swinging on a vine, held at least VINE_GRIP, knocks it off sideways
+// (VINE_BUMP) and takes the vine over, if it may catch it and the vine reaches it.
 // In the endgame nobody catches a vine, so the last balls head straight for the slots.
 const VINE_LENGTH = [130, 270];
 const VINE_JITTER = { x: 40, y: 50 };
@@ -88,7 +97,8 @@ const VINE_SPRING = [400, 1500];
 const VINE_DAMP = 0.04;
 const VINE_STRETCH = 1.3;
 const VINE_KICK = [0.7, 1.35];
-const VINE_CATCH = 0.5;
+// Wide enough that few balls fall past every tip: nothing else on that map slows them.
+const VINE_CATCH = 0.75;
 const VINE_PUSH = 350;
 const VINE_GRIP = 0.2;
 const VINE_RELEASE = 0.9;
@@ -99,6 +109,13 @@ const VINE_LEAP_MOST = 1100;
 const VINE_LEAP_UP = 700;
 const VINE_REST = 0.35;
 const VINE_REGRAB = 1.5;
+const VINE_BUMP = 350;
+
+// Geysers, the 계곡 map's other feature: up to so many a round, water shoots up from the pool under a
+// stretch of the board GEYSER.half to each side of its middle and throws every ball it catches, one
+// resting in a slot too, up at about GEYSER.speed. The round says when and where (see geysers in
+// round.js).
+export const GEYSER = { half: 130, height: 700, speed: 1500, side: 350 };
 
 const SETTLE_RADIUS = 5;
 const SETTLE_TIME = 0.35;
@@ -360,6 +377,51 @@ export function springSlots(world, also = []) {
     b.slotBounces = 0;
   }
   return thrown;
+}
+
+// Sets off ball's spikes if another ball is within their reach: each one there is thrown up and
+// away from it. Returns the balls thrown, none while nobody is that close.
+export function blast(world, ball) {
+  const { rng } = world;
+  const thrown = world.balls.filter((b) => b !== ball && Math.hypot(b.cx - ball.cx, b.cy - ball.cy) < b.R + ball.R + BLAST_REACH);
+  for (const b of thrown) {
+    const side = Math.sign(b.cx - ball.cx) || (rng() < 0.5 ? -1 : 1);
+    offVine(world, b);
+    setVelocity(b, side * BLAST_SIDE * (0.85 + rng() * 0.3), -BLAST_UP * (0.9 + rng() * 0.2));
+    // In the air at once: no slot drag, and its slot bounces start afresh.
+    b.bounceAt = world.time;
+    b.slotBounces = 0;
+  }
+  if (thrown.length > 0) {
+    setVelocity(ball, ball.vx * 0.3, -BLAST_RECOIL);
+    ball.bounceAt = world.time;
+  }
+  return thrown;
+}
+
+// A geyser at x throws up every ball in its water, except those in `hit`, which it has thrown
+// already. Returns the balls thrown.
+export function gush(world, x, hit) {
+  const { rng, board } = world;
+  const thrown = world.balls.filter((b) => !hit.has(b) && Math.abs(b.cx - x) < GEYSER.half && b.cy > board.floorY - GEYSER.height);
+  for (const b of thrown) {
+    offVine(world, b);
+    setVelocity(b, b.vx * 0.3 + (rng() * 2 - 1) * GEYSER.side, -(GEYSER.speed + rng() * 400));
+    b.flyingUntil = world.time + SPRING_FLIGHT;
+    b.bounceAt = world.time;
+    b.slotBounces = 0;
+  }
+  return thrown;
+}
+
+// Takes a ball off the vine it is swinging on, if any.
+function offVine(world, ball) {
+  const v = ball.vine;
+  if (!v) return;
+  v.ball = null;
+  ball.vine = null;
+  ball.lastVine = v.vine;
+  ball.vineAt = world.time;
 }
 
 // The slot floor under x: lowest in a slot's middle and rising toward its dividers. The trigger
@@ -884,6 +946,7 @@ function holdOnVines(world) {
 // on the far upswing or at the top of its swing, or when it has held on long enough, and leaps on.
 function swingVines(world, emit) {
   const now = world.time;
+  const free = (o, vine) => !o.vine && o.zone === null && !(now - o.vineAt < (o.lastVine === vine ? VINE_REGRAB : VINE_REST));
   for (const v of world.vines) {
     const { vine } = v;
     if (v.ball && !world.balls.includes(v.ball)) v.ball = null;
@@ -896,6 +959,14 @@ function swingVines(world, emit) {
       const swung = v.dir * Math.atan2(dx, dy);
       const along = (v.dir * (b.vx * dy - b.vy * dx)) / d;
       const held = now - v.since;
+      const thief = held < VINE_GRIP || world.endgame ? null : world.balls.find((o) => free(o, vine) && touches(o, b) && Math.hypot(o.cx - vine.x, o.cy - vine.y) < vine.length * VINE_STRETCH);
+      if (thief) {
+        offVine(world, b);
+        setVelocity(b, b.vx * 0.5 + (Math.sign(b.cx - thief.cx) || 1) * VINE_BUMP, b.vy);
+        grab(world, v, thief, -Math.sign(thief.cx - vine.x) || 1);
+        emit({ type: 'vine', action: 'steal', ball: thief, from: b, vine });
+        continue;
+      }
       const far = v.taut && swung > VINE_RELEASE && along > 0;
       const top = v.taut && along < 0;
       if (held < VINE_GRIP || (!far && !top && held < VINE_HOLD)) continue;
@@ -903,30 +974,24 @@ function swingVines(world, emit) {
       const vy = Math.max(-VINE_LEAP_UP, b.vy * VINE_FLING - VINE_LEAP.up * vine.kick);
       const slow = Math.min(1, VINE_LEAP_MOST / Math.hypot(vx, vy));
       setVelocity(b, vx * slow, vy * slow);
-      b.vine = null;
-      b.lastVine = vine;
-      b.vineAt = now;
-      v.ball = null;
+      offVine(world, b);
       emit({ type: 'vine', action: 'release', ball: b, vine, angle: Math.atan2(dx, dy) });
       continue;
     }
     if (world.endgame) continue;
     const tip = vineTip(vine, now);
-    const caught = world.balls.find(
-      (o) =>
-        !o.vine &&
-        o.zone === null &&
-        o.vy > 0 &&
-        !(now - o.vineAt < (o.lastVine === vine ? VINE_REGRAB : VINE_REST)) &&
-        Math.hypot(o.cx - tip.x, o.cy - tip.y) < o.R * VINE_CATCH,
-    );
+    const caught = world.balls.find((o) => free(o, vine) && o.vy > 0 && Math.hypot(o.cx - tip.x, o.cy - tip.y) < o.R * VINE_CATCH);
     if (!caught) continue;
-    const dir = -Math.sign(caught.cx - tip.x) || Math.sign(caught.vx) || (world.rng() < 0.5 ? -1 : 1);
-    setVelocity(caught, caught.vx + dir * VINE_PUSH * vine.kick, caught.vy);
-    Object.assign(v, { ball: caught, dir, since: now, taut: false });
-    caught.vine = v;
+    grab(world, v, caught, -Math.sign(caught.cx - tip.x) || Math.sign(caught.vx) || (world.rng() < 0.5 ? -1 : 1));
     emit({ type: 'vine', action: 'grab', ball: caught, vine });
   }
+}
+
+// Puts a ball on a vine, pushed off toward dir.
+function grab(world, v, ball, dir) {
+  setVelocity(ball, ball.vx + dir * VINE_PUSH * v.vine.kick, ball.vy);
+  Object.assign(v, { ball, dir, since: world.time, taut: false });
+  ball.vine = v;
 }
 
 function updateBall(world, b, emit) {

@@ -4,6 +4,7 @@ import { BUBBLE_FONT } from './bench.js';
 import { FRAME, cameraTarget, createCamera, followCamera, onScreen } from './camera.js';
 import { createGround } from './ground.js';
 import { BUTTON, createSpringFx } from './spring-fx.js';
+import { drawGeyser, drawGeyserWarning } from './geyser.js';
 import { hexToRgba } from './themes/art.js';
 import { themeById } from './themes/index.js';
 import { createVines } from './vines.js';
@@ -96,8 +97,20 @@ export function createRenderer(canvas) {
     } else if (event.type === 'vine') {
       // Leaves fly off as a ball catches a vine or lets go of it.
       vines.onEvent(event, now);
-      burst(event.ball.cx, event.ball.cy, '#7cc04f', event.action === 'grab' ? 16 : 12, 420);
+      burst(event.ball.cx, event.ball.cy, '#7cc04f', event.action === 'release' ? 12 : 16, 420);
       burst(event.ball.cx, event.ball.cy, '#d4f2a0', 8, 300);
+      if (event.from) hurt(event.from, 900, now);
+    } else if (event.type === 'gush') {
+      hurt(event.ball, 1100, now);
+      burst(event.ball.cx, event.ball.cy, '#ffffff', 16, 620);
+      burst(event.ball.cx, event.ball.cy, '#8fdcec', 14, 520);
+    } else if (event.type === 'burst') {
+      fx.burst(event.ball, now);
+      for (const b of event.targets) {
+        hurt(b, 1100, now);
+        burst(b.cx, b.cy, '#ffb52e', 34, 900);
+        burst(b.cx, b.cy, '#ff5a4f', 20, 700);
+      }
     } else if (event.type === 'redrop') {
       burst(event.ball.cx, event.ball.cy, MUTED, 24, 320);
     } else if (event.type === 'open' && board) {
@@ -322,6 +335,7 @@ export function createRenderer(canvas) {
       });
     }
     vines.draw(board, world, now);
+    drawGeyser(ctx, board, world);
     drawRipples(now);
   }
 
@@ -889,6 +903,8 @@ export function createRenderer(canvas) {
         drawMenuBadge(b, menuOf?.(b));
       });
     }
+    fx.drawBursts(now);
+    drawGeyserWarning(ctx, board, world);
     // Falling members' lines go over every ball, so no ball hides another one's bubble.
     const all = { lo: Math.min(0, bench?.bounds.lo ?? 0), hi: Math.max(board.width, bench?.bounds.hi ?? 0) };
     for (const b of balls) {

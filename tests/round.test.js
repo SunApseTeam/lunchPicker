@@ -371,6 +371,63 @@ test('the result waits for a ball dropped again to find a slot, however long the
   assert.ok(!late.charged, 'it had found a slot by then');
 });
 
+// A round of two balls on six slots, the first resting in slot 2 and the second, dropped again,
+// coming down on it from `above` its middle, clear of the bottom pegs.
+function spikedOver(above, seed = 1) {
+  const board = createBoard(equalWidths(6), physics.radius, []);
+  // Slot 0 wins for now, so the round does not end as the first ball settles.
+  const round = createRound(board, players(2), mulberry32(seed), [0]);
+  const [owner, other] = round.world.balls;
+  round.world.balls = [owner];
+  const mid = (board.slotEdges[2] + board.slotEdges[3]) / 2;
+  const at = (b, x, y) => {
+    const dx = x - b.cx;
+    const dy = y - b.cy;
+    for (const p of b.pts) Object.assign(p, { x: p.x + dx, y: p.y + dy, px: p.x + dx, py: p.y + dy });
+    Object.assign(b, { cx: x, cy: y, prevCx: x, prevCy: y });
+  };
+  at(owner, mid, board.floorY - owner.R - 4);
+  for (let i = 0; i < 2 / DT && !round.owners.has(2); i++) stepRound(round);
+  assert.equal(round.owners.get(2), owner, 'the first holds the slot');
+  at(other, mid + 15, owner.cy - above);
+  round.world.balls.push(other);
+  Object.assign(other, { charged: true, spiked: true });
+  return { round, owner, other };
+}
+
+test('the spikes of a ball dropped again go off once, against the first ball it meets, and throw it out of its slot', () => {
+  const { round, owner, other } = spikedOver(180);
+  const events = [];
+  for (let i = 0; i < 3 / DT && !events.some((e) => e.type === 'unclaim'); i++) stepRound(round, (e) => events.push(e));
+  const bursts = events.filter((e) => e.type === 'burst');
+  assert.equal(bursts.length, 1);
+  assert.equal(bursts[0].ball, other);
+  assert.deepEqual(bursts[0].targets, [owner]);
+  assert.ok(events.some((e) => e.type === 'unclaim' && e.ball === owner), 'the owner lost its slot');
+  assert.ok(!other.spiked, 'the spikes are spent');
+});
+
+test('spent spikes leave the ball glowing, so the result still waits for it to land', () => {
+  const { round, other } = spikedOver(180);
+  round.wins = new Set([2]);
+  let burst = false;
+  for (let i = 0; i < 3 / DT && !burst; i++) stepRound(round, (e) => (burst ||= e.type === 'burst'));
+  assert.ok(burst && other.charged, 'still on its way after the burst');
+  for (let i = 0; i < 30 / DT && !round.done; i++) stepRound(round);
+  assert.ok(round.done, 'and the round ends');
+  assert.ok(!other.charged, 'once it had found a slot');
+});
+
+test('spikes that meet nobody go when the ball settles', () => {
+  const { round, other } = spikedOver(180);
+  round.world.balls = [other];
+  round.owners.clear();
+  let bursts = 0;
+  for (let i = 0; i < 20 / DT && !other.settled; i++) stepRound(round, (e) => (bursts += e.type === 'burst'));
+  assert.equal(bursts, 0);
+  assert.ok(other.settled && !other.spiked);
+});
+
 test('a ball comes to rest in the middle of its slot\'s bowl', () => {
   const board = createBoard(equalWidths(4), physics.radius, []);
   for (const [i, f] of [0.12, 0.4, 0.63, 0.88].entries()) {

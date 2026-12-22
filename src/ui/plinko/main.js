@@ -291,9 +291,19 @@ function onEngineEvent(event) {
     bench.shout(who(event.ball), 'trigger', now);
   } else if (event.type === 'spring') {
     audio.spring();
+  } else if (event.type === 'burst') {
+    audio.burst(event.ball.cx, board.width);
+    for (const ball of event.targets) bench.shout(who(ball), 'bounce', now);
   } else if (event.type === 'vine') {
     audio.vine(event.action, event.ball.cx, board.width);
-    if (event.action === 'grab') bench.shout(who(event.ball), 'swing', now);
+    if (event.action !== 'release') bench.shout(who(event.ball), 'swing', now);
+    if (event.action === 'steal') bench.shout(who(event.from), 'bump', now);
+  } else if (event.type === 'bubble') {
+    audio.bubble(event.x, board.width);
+  } else if (event.type === 'geyser') {
+    audio.geyser(event.x, board.width);
+  } else if (event.type === 'gush') {
+    bench.shout(who(event.ball), 'bounce', now);
   } else if (event.type === 'claim' && event.win && phase.round.wins) {
     // Into a winning slot: a burst of colour over it.
     renderer.celebrate(board, [event.slot]);
@@ -784,6 +794,7 @@ if (new URLSearchParams(location.search).has('debug')) {
     keptVotes: () => history.votes.length,
     trigger: () => ({ slot: board.triggerSlot, opened: phase.round?.trigger.openAt ?? null, pressed: phase.round?.trigger.at ?? null }),
     swinging: () => (phase.round?.world.vines ?? []).filter((v) => v.ball).length,
+    geyser: () => phase.round?.world.geyser ?? null,
     said: () => (phase.stage?.balls ?? []).map((b) => bench.shoutOf(b.member, performance.now() / 1000)?.line ?? null),
   };
 }

@@ -1,4 +1,4 @@
-import { DT, createWorld, dropBall, removeBall, springSlots, stepWorld } from './physics.js';
+import { DT, GEYSER, blast, createWorld, dropBall, gush, removeBall, springSlots, stepWorld } from './physics.js';
 
 const DROP_MARGIN = 30;
 // How long a ball may sit on a lid, sliding or wobbling, before it is dropped again.
@@ -17,6 +17,16 @@ const STRAGGLER_WAIT = 3;
 // A ball dropped again is on its way from the top and takes longer than that: the result waits for
 // it to find a slot, up to this long, so a ball that keeps missing cannot hold the round up.
 const REDROP_WAIT = 20;
+
+// The 계곡 map's geysers: how many a round, how long the pool bubbles before one, how long it shoots
+// up, and how long from the drop to the first bubbling and from one to the next.
+const GEYSERS = 3;
+const BUBBLE_TIME = 1;
+const GUSH_TIME = 0.6;
+const GEYSER_FIRST = [2.5, 4];
+const GEYSER_GAP = [3.5, 5.5];
+
+const between = (rng, [lo, hi]) => lo + rng() * (hi - lo);
 
 const clearOf = (world, x, y, r) => world.balls.every((b) => Math.hypot(b.cx - x, b.cy - y) > b.R + r + 8);
 
@@ -45,18 +55,65 @@ export function createRound(board, players, rng, wins = null, { chaosDelay = 0 }
   const world = createWorld(board, rng, players[0].physics);
   if (board.triggerSlot !== null) world.closed.add(board.triggerSlot);
   players.forEach((player, i) => dropPlayer(world, player, i, player.x));
+  // geyser: the one bubbling or shooting up, { x, from, gushAt, until, hit }, or null.
+  const wet = board.vines.length > 0;
+  world.geyser = null;
   // owners: slot -> the ball that claimed it.
   // trigger: when the trigger slot opened, and who pressed its button and when. It works once a
   // round, and its slot is covered again soon after.
-  return { world, players, wins: wins && new Set(wins), owners: new Map(), done: false, winners: null, trigger: { landedAt: null, delay: chaosDelay, openAt: null, by: null, at: null } };
+  return { world, players, wins: wins && new Set(wins), owners: new Map(), done: false, winners: null, geysers: { left: wet ? GEYSERS : 0, next: wet ? between(rng, GEYSER_FIRST) : 0 }, trigger: { landedAt: null, delay: chaosDelay, openAt: null, by: null, at: null } };
 }
 
-// Takes a ball off the board and drops it again from the top. It glows until it settles.
+// Takes a ball off the board and drops it again from the top. It glows until it settles (charged,
+// which the result waits for), and wears spikes that go off once, against the first ball it meets
+// (spiked, see popSpikes).
 function dropAgain(round, ball, emit) {
   removeBall(round.world, ball);
   emit({ type: 'redrop', ball, slot: ball.slot });
   const again = dropPlayer(round.world, round.players[ball.player], ball.player, null);
   again.charged = true;
+  again.spiked = true;
+}
+
+// The geysers, on a board that has them. Each comes up somewhere at random along the board: the pool
+// bubbles there, then the water shoots up and throws every ball that is or gets in it, once each.
+function geysers(round, emit) {
+  const { world, geysers: plan } = round;
+  const { board, rng, time } = world;
+  const g = world.geyser;
+  if (g) {
+    if (time >= g.until) world.geyser = null;
+    else if (time >= g.gushAt) {
+      if (!g.hit) {
+        g.hit = new Set();
+        emit({ type: 'geyser', x: g.x });
+      }
+      for (const ball of gush(world, g.x, g.hit)) {
+        g.hit.add(ball);
+        emit({ type: 'gush', ball });
+      }
+    }
+    return;
+  }
+  if (plan.left === 0 || time < plan.next) return;
+  plan.left -= 1;
+  plan.next = time + between(rng, GEYSER_GAP);
+  const x = GEYSER.half + rng() * (board.width - 2 * GEYSER.half);
+  world.geyser = { x, from: time, gushAt: time + BUBBLE_TIME, until: time + BUBBLE_TIME + GUSH_TIME, hit: null };
+  emit({ type: 'bubble', x });
+}
+
+// Spikes go off against the first ball they reach, throwing it away, in a slot or in the air, and
+// are spent. This ends the stand-off that got the ball dropped again: whoever holds the slot it
+// comes down on may lose it.
+function popSpikes(round, emit) {
+  for (const ball of round.world.balls) {
+    if (!ball.spiked) continue;
+    const targets = blast(round.world, ball);
+    if (targets.length === 0) continue;
+    ball.spiked = false;
+    emit({ type: 'burst', ball, targets });
+  }
 }
 
 // A ball stuck on a lid, with nowhere to slide to or wobbling on the spot, holds the round up:
@@ -92,6 +149,7 @@ function claimSlots(round, emit) {
     } else {
       owners.set(ball.slot, ball);
       ball.charged = false;
+      ball.spiked = false;
       emit({ type: 'claim', ball, slot: ball.slot, win: !round.wins || round.wins.has(ball.slot) });
     }
   }
@@ -137,6 +195,8 @@ function pressTrigger(round, emit) {
 export function stepRound(round, emit = () => {}) {
   if (round.done) return;
   stepWorld(round.world, emit);
+  popSpikes(round, emit);
+  geysers(round, emit);
   pressTrigger(round, emit);
   offLids(round, emit);
   claimSlots(round, emit);
@@ -144,7 +204,7 @@ export function stepRound(round, emit = () => {}) {
   // straggler landing late can still knock a winner out of its slot. It is called once everyone
   // has come to rest, once the ones still jostling in the slots have been down there a moment, or
   // once the winners have held their slots a while, whatever the others are up to, but never while
-  // a ball dropped again is still on its way.
+  // a ball dropped again is still on its way, nor while a geyser is about to come up or is up.
   const { world, owners } = round;
   const time = world.time;
   const taken = round.wins ? [...round.wins].every((slot) => owners.has(slot)) : owners.size === round.players.length;
@@ -155,6 +215,7 @@ export function stepRound(round, emit = () => {}) {
   }
   round.decidedSince ??= time;
   if (world.balls.some((b) => b.charged) && time - round.decidedSince < REDROP_WAIT) return;
+  if (world.geyser) return;
   if (world.balls.every((b) => b.settled || b.zone !== null)) round.downSince ??= time;
   else round.downSince = null;
   const still = world.balls.every((b) => b.settled);
