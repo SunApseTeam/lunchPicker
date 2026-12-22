@@ -4,7 +4,7 @@ import { DT, boardWidth, createBoard, maxSlots, mulberry32, randomBumpers, rando
 import { createRound, stepAfter, stepRound } from '../../domain/round.js';
 import { menuIcon } from '../../domain/icon.js';
 import { BALL, DEFAULT_SETTINGS } from '../../domain/settings.js';
-import { DEFAULT_TEAM, memberPhysics, parseMember } from '../../domain/team.js';
+import { DEFAULT_TEAM, fillLines, memberPhysics, parseMember } from '../../domain/team.js';
 import { recommend } from '../../domain/recommend.js';
 import { ballsOf, castVote, countVotes, dropVote, firstStage, maxWant, nextStage, tally, voteProblem } from '../../domain/votes.js';
 import { loadSettings, saveSettings } from '../../infrastructure/settings-storage.js';
@@ -16,6 +16,7 @@ import { createAudio } from './audio.js';
 import { createBench } from './bench.js';
 import { createFaces } from './faces.js';
 import { createIconPicker } from './icon-picker.js';
+import { createLinesEditor } from './lines-editor.js';
 import { createMenuPanel } from './menu-panel.js';
 import { SLOT_COLORS, createRenderer } from './render.js';
 import { THEMES, themeById } from './themes/index.js';
@@ -45,6 +46,7 @@ const snapshots = mode === 'shared';
 const keptTeam = snapshots ? readSnapshot('members')?.map(parseMember) : null;
 const keptMenus = snapshots ? readSnapshot('menus') : null;
 let loading = { team: true, menus: true };
+let roster = [];
 let bench = createBench([]);
 let faces = createFaces([], teamPhotoUrls);
 
@@ -62,6 +64,7 @@ async function loadTeam() {
 }
 
 function showTeam(team) {
+  roster = team;
   bench = createBench(team);
   faces = createFaces(team, teamPhotoUrls);
   loading = { ...loading, team: false };
@@ -516,6 +519,17 @@ const tagEditor = createTagEditor({
   },
 });
 
+// New lines are said from the next bubble on; nobody moves and no vote is lost.
+const linesEditor = createLinesEditor({
+  faceUrl: (m) => faces.url(m),
+  async onSave(id, lines) {
+    const saved = await lunch.setMemberLines(id, lines);
+    const member = roster.find((m) => m.id === id);
+    member.lines = fillLines({ ...member.lines, ...saved });
+    if (snapshots) writeSnapshot('members', roster);
+  },
+});
+
 function applySettings(next) {
   const boardChanged = next.rows !== settings.rows || themeById(next.theme).feature !== themeById(settings.theme).feature;
   settings = next;
@@ -597,6 +611,9 @@ const votePicker = createVotePicker({
     votes = dropVote(votes, member.id);
     bench.hush(member);
     afterVotes();
+  },
+  onLines(member) {
+    linesEditor.open(roster, member);
   },
 });
 
@@ -754,7 +771,7 @@ document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') statsPanel.hide();
     return;
   }
-  if (settingsDialog.isOpen() || iconPicker.isOpen() || tagEditor.isOpen()) return;
+  if (settingsDialog.isOpen() || iconPicker.isOpen() || tagEditor.isOpen() || linesEditor.isOpen()) return;
   if (e.target instanceof Element && e.target.closest('input, textarea')) return;
   // Space only ever means "drop", and on a result Enter only ever means "confirm": neither may
   // press whichever button holds focus. Letter keys go by e.code so they work with the Korean

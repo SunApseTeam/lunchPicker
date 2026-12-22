@@ -735,13 +735,15 @@ export function createRenderer(canvas) {
     ctx.font = `700 ${BUBBLE_FONT}px "IBM Plex Sans KR", sans-serif`;
     const w = ctx.measureText(text).width + 30;
     const h = 44;
+    // A line longer than the board is wide is drawn smaller, to fit.
+    const fit = Math.min(1, (hi - lo - 16) / w);
     const tipY = spot.y - spot.r - 10;
     ctx.save();
     ctx.globalAlpha = fade;
     ctx.translate(spot.x, tipY);
-    ctx.scale(scale, scale);
+    ctx.scale(scale * fit, scale * fit);
     // Keep the bubble in view: near an edge it slides inward while the tail stays put.
-    const x = Math.min(Math.max(-w / 2, lo - spot.x + 8), hi - spot.x - w - 8);
+    const x = Math.min(Math.max(-w / 2, (lo - spot.x + 8) / fit), (hi - spot.x - 8) / fit - w);
     ctx.shadowColor = 'rgba(28, 29, 38, 0.18)';
     ctx.shadowBlur = 12;
     ctx.fillStyle = '#fff';
@@ -905,8 +907,12 @@ export function createRenderer(canvas) {
     }
     fx.drawBursts(now);
     drawGeyserWarning(ctx, board, world);
-    // Falling members' lines go over every ball, so no ball hides another one's bubble.
-    const all = { lo: Math.min(0, bench?.bounds.lo ?? 0), hi: Math.max(board.width, bench?.bounds.hi ?? 0) };
+    // Falling members' lines go over every ball, so no ball hides another one's bubble. They keep
+    // within what the camera shows, or a long one would be cut off when it is close in.
+    const all = {
+      lo: Math.max(Math.min(0, bench?.bounds.lo ?? 0), toBoard(0, 0).x),
+      hi: Math.min(Math.max(board.width, bench?.bounds.hi ?? 0), toBoard(width, 0).x),
+    };
     for (const b of balls) {
       const said = bench?.shoutOf(memberOf?.(b), now);
       if (said) lifted(b, () => drawBubble(said.line, { x: b.cx, y: b.cy, r: b.R }, now - said.at, said.life, all, said.member.color));

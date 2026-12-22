@@ -70,7 +70,8 @@ create table if not exists public.members (
 -- Projects created before pick lines existed.
 alter table public.members add column if not exists lines_pick text[] not null default '{}';
 
--- 팀원 목록은 누구나 읽기만 합니다. 고치는 건 Supabase 대시보드에서.
+-- 팀원 목록은 누구나 읽습니다. 사이트에서 고칠 수 있는 건 멘트(lines_*)뿐이고(맨 아래 참고),
+-- 이름·색·크기 같은 나머지는 Supabase 대시보드에서 고칩니다.
 alter table public.members enable row level security;
 drop policy if exists "anon read members" on public.members;
 create policy "anon read members" on public.members for select to anon using (true);
@@ -124,3 +125,32 @@ drop policy if exists "anon add votes" on public.votes;
 create policy "anon read votes" on public.votes for select to anon using (true);
 create policy "anon add votes" on public.votes for insert to anon with check (true);
 grant select, insert on public.votes to anon;
+
+-- 멘트를 사이트에서 고치기. 로그인 없는 방문자(anon)는 members 표에서 lines_* 열만 고칠 수
+-- 있습니다. 이름, 색, 크기 같은 다른 열과 팀원 추가·삭제는 그대로 막혀 있습니다.
+-- lines_swing: 계곡 맵에서 덩굴을 탈 때. 비어 있으면(null) 기본 멘트.
+alter table public.members add column if not exists lines_swing text[] null;
+update public.members set lines_swing = array['아~아아~!','타잔 출동!','꽉 잡았다!'] where id = 'jungwon' and lines_swing is null;
+update public.members set lines_swing = array['우~아아~!','정글의 왕!','날아간다~'] where id = 'dongwon' and lines_swing is null;
+update public.members set lines_swing = array['어어? 잡혔다','줄 타기 성공','으아아~'] where id = 'sungmin' and lines_swing is null;
+update public.members set lines_swing = array['야호~!','줄 타는 맛!','슝~!'] where id = 'junhyuk' and lines_swing is null;
+update public.members set lines_swing = array['꺄아~!','덩굴이다!','무서워요~'] where id = 'eunseol' and lines_swing is null;
+update public.members set lines_swing = array['아~아아~!','덩굴 발견!','점프!'] where id = 'beomgyu' and lines_swing is null;
+
+-- 한 상황에 8개, 한 개에 20자까지 (src/domain/team.js의 MAX_LINES, MAX_LINE_LENGTH).
+alter table public.members drop constraint if exists members_lines_size;
+alter table public.members add constraint members_lines_size check (
+  cardinality(lines_pick) <= 8 and char_length(array_to_string(lines_pick, '')) <= 160
+  and cardinality(lines_wait) <= 8 and char_length(array_to_string(lines_wait, '')) <= 160
+  and cardinality(lines_drop) <= 8 and char_length(array_to_string(lines_drop, '')) <= 160
+  and cardinality(lines_bounce) <= 8 and char_length(array_to_string(lines_bounce, '')) <= 160
+  and cardinality(lines_bump) <= 8 and char_length(array_to_string(lines_bump, '')) <= 160
+  and cardinality(lines_win) <= 8 and char_length(array_to_string(lines_win, '')) <= 160
+  and cardinality(lines_trigger) <= 8 and char_length(array_to_string(lines_trigger, '')) <= 160
+  and cardinality(lines_swing) <= 8 and char_length(array_to_string(lines_swing, '')) <= 160
+);
+
+drop policy if exists "anon edit member lines" on public.members;
+create policy "anon edit member lines" on public.members for update to anon using (true) with check (true);
+grant update (lines_pick, lines_wait, lines_drop, lines_bounce, lines_bump, lines_win, lines_trigger, lines_swing)
+  on public.members to anon;

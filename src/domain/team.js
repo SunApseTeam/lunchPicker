@@ -95,17 +95,40 @@ export const DEFAULT_TEAM = [
 
 // Said when a member's row has no lines for a situation.
 const FALLBACK_LINES = { pick: ['저요!'], wait: ['배고파요'], drop: ['간다!'], bounce: ['으악!'], bump: ['앗!'], win: ['여기다!'], trigger: ['눌렀다!'], swing: ['아~아아~!', '타잔이다!', '꽉 잡아!'] };
+// A bubble holds this much, and a situation this many lines to pick from.
+export const MAX_LINE_LENGTH = 20;
+export const MAX_LINES = 8;
 const COLOR = /^#[0-9a-f]{6}$/i;
 const clamp = (v, lo, hi, fallback) => (Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : fallback);
+
+// Lines as typed on the page, ready to store: { situation: [line, ...] } for the situations being
+// changed. Blank and repeated lines are dropped; an emptied situation goes back to the built-in lines.
+export function checkLines(typed) {
+  const out = {};
+  for (const [when, list] of Object.entries(typed)) {
+    if (!Object.hasOwn(SITUATIONS, when)) throw new Error('모르는 상황의 멘트예요');
+    const said = [...new Set(list.map((l) => l.trim().replace(/\s+/g, ' ')).filter(Boolean))];
+    const long = said.find((l) => [...l].length > MAX_LINE_LENGTH);
+    if (long) throw new Error(`멘트는 ${MAX_LINE_LENGTH}자까지 쓸 수 있어요: "${long}"`);
+    if (said.length > MAX_LINES) throw new Error(`한 상황에 멘트는 ${MAX_LINES}개까지 넣을 수 있어요`);
+    out[when] = said;
+  }
+  return out;
+}
+
+// Every situation with something to say: blank lines dropped, a missing situation filled in.
+export function fillLines(raw) {
+  const lines = {};
+  for (const when of Object.keys(SITUATIONS)) {
+    const said = (raw?.[when] ?? []).map((l) => String(l ?? '').trim()).filter(Boolean);
+    lines[when] = said.length > 0 ? said : FALLBACK_LINES[when];
+  }
+  return lines;
+}
 
 // A member as edited by hand in the shared table: traits kept in range, blank lines dropped,
 // and a missing situation filled in, so a typo there can never break a round.
 export function parseMember(raw) {
-  const lines = {};
-  for (const when of Object.keys(SITUATIONS)) {
-    const said = (raw.lines?.[when] ?? []).map((l) => String(l).trim()).filter(Boolean);
-    lines[when] = said.length > 0 ? said : FALLBACK_LINES[when];
-  }
   return {
     id: String(raw.id),
     name: String(raw.name ?? raw.id).trim(),
@@ -113,7 +136,7 @@ export function parseMember(raw) {
     scale: clamp(raw.scale, 0.9, 1, 1),
     softness: clamp(raw.softness, -100, 100, 0),
     bounce: clamp(raw.bounce, -100, 100, 0),
-    lines,
+    lines: fillLines(raw.lines),
   };
 }
 
