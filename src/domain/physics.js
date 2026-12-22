@@ -88,7 +88,9 @@ const LID_FRICTION = 0.02;
 // catches no vine for VINE_REST, and not the same one again for VINE_REGRAB, and none while rising.
 // A ball that runs into another swinging on a vine, held at least VINE_GRIP, knocks it off sideways
 // (VINE_BUMP) and takes the vine over, if it may catch it and the vine reaches it.
-// In the endgame nobody catches a vine, so the last balls head straight for the slots.
+// In the endgame nobody catches a vine, so the last balls head straight for the slots. Nor does
+// anyone while every winning slot is taken (world.decided, set by the round): the result waits for
+// the rest to come down, and swinging on would only hold it up.
 const VINE_LENGTH = [130, 270];
 const VINE_JITTER = { x: 40, y: 50 };
 const VINE_SWAY = [0.12, 0.42];
@@ -469,7 +471,7 @@ export function createWorld(board, rng, physics = physicsFrom(BALL)) {
   // closed: empty slots with a lid over them. The round decides which. vines: one per board vine,
   // with the ball swinging on it, if any (see swingVines).
   const vines = board.vines.map((vine) => ({ vine, ball: null, dir: 0, since: 0, taut: false }));
-  return { board, rng, physics, time: 0, gravity: board.gravity, beltSpeed: 0, balls: [], nextId: 1, touching: new Set(), closed: new Set(), endgame: false, vines };
+  return { board, rng, physics, time: 0, gravity: board.gravity, beltSpeed: 0, balls: [], nextId: 1, touching: new Set(), closed: new Set(), endgame: false, decided: false, vines };
 }
 
 // A closed slot has a lid just above the divider tops: a ball coming down onto it lands there as
@@ -1029,6 +1031,7 @@ function holdOnVines(world) {
 // on the far upswing or at the top of its swing, or when it has held on long enough, and leaps on.
 function swingVines(world, emit) {
   const now = world.time;
+  const noCatch = world.endgame || world.decided;
   const free = (o, vine) => !o.vine && !o.held && o.zone === null && !(now - o.vineAt < (o.lastVine === vine ? VINE_REGRAB : VINE_REST));
   for (const v of world.vines) {
     const { vine } = v;
@@ -1042,7 +1045,7 @@ function swingVines(world, emit) {
       const swung = v.dir * Math.atan2(dx, dy);
       const along = (v.dir * (b.vx * dy - b.vy * dx)) / d;
       const held = now - v.since;
-      const thief = held < VINE_GRIP || world.endgame ? null : world.balls.find((o) => free(o, vine) && touches(o, b) && Math.hypot(o.cx - vine.x, o.cy - vine.y) < vine.length * VINE_STRETCH);
+      const thief = held < VINE_GRIP || noCatch ? null : world.balls.find((o) => free(o, vine) && touches(o, b) && Math.hypot(o.cx - vine.x, o.cy - vine.y) < vine.length * VINE_STRETCH);
       if (thief) {
         offVine(world, b);
         setVelocity(b, b.vx * 0.5 + (Math.sign(b.cx - thief.cx) || 1) * VINE_BUMP, b.vy);
@@ -1061,7 +1064,7 @@ function swingVines(world, emit) {
       emit({ type: 'vine', action: 'release', ball: b, vine, angle: Math.atan2(dx, dy) });
       continue;
     }
-    if (world.endgame) continue;
+    if (noCatch) continue;
     const tip = vineTip(vine, now);
     const caught = world.balls.find((o) => free(o, vine) && o.vy > 0 && Math.hypot(o.cx - tip.x, o.cy - tip.y) < o.R * VINE_CATCH);
     if (!caught) continue;

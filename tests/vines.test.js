@@ -208,3 +208,21 @@ test('rounds on the vine map still end with distinct winners, and balls do swing
   }
   assert.ok(caught >= 60, `vines caught ${caught} times in 10 rounds`);
 });
+
+test('nobody catches a vine while every winning slot is taken, so the last ones come straight down', () => {
+  let before = 0;
+  for (let seed = 1; seed <= 6; seed++) {
+    const board = createBoard(equalWidths(6), BALL.size, [], null, g.pegRows, fieldFor(seed * 7));
+    const round = createRound(board, Array.from({ length: 6 }, () => ({ physics })), mulberry32(seed), [seed % 6]);
+    for (let i = 0; i < 90 / DT && !round.done; i++) {
+      const taken = round.owners.has(seed % 6);
+      stepRound(round, (e) => {
+        if (e.type !== 'vine' || e.action === 'release') return;
+        assert.ok(!taken, `seed ${seed}: a ${e.action} at ${round.world.time.toFixed(1)}s, with the winner in its slot`);
+        before++;
+      });
+    }
+    assert.ok(round.done, `round ${seed} finished`);
+  }
+  assert.ok(before > 0, 'they do swing until then');
+});

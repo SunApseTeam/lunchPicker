@@ -13,11 +13,10 @@ const BUTTON_REACH_SIDE = 16;
 const COVER_AFTER = 0.5;
 // How long everyone must have been down in the slots before the result is called.
 const DOWN_HOLD = 0.5;
-// How long the result waits for the others once every winning slot is taken.
-const STRAGGLER_WAIT = 3;
-// A ball dropped again is on its way from the top and takes longer than that: the result waits for
-// it to find a slot, up to this long, so a ball that keeps missing cannot hold the round up.
-const REDROP_WAIT = 20;
+// How long the result waits, once every winning slot is taken, for the others to come down and for
+// a ball dropped again to find a slot. It is only there so a ball that never does cannot hold the
+// round up, and long enough for one thrown back up time after time, say from wok to wok.
+const RESULT_WAIT = 40;
 
 // The 계곡 map's geysers: how many a round, how long the pool bubbles before one, how long it shoots
 // up, and how long from the drop to the first bubbling and from one to the next.
@@ -206,20 +205,19 @@ export function stepRound(round, emit = () => {}) {
   claimSlots(round, emit);
   // The result waits until every winning slot is taken, and then for the rest to come down: a
   // straggler landing late can still knock a winner out of its slot. It is called once everyone
-  // has come to rest, once the ones still jostling in the slots have been down there a moment, or
-  // once the winners have held their slots a while, whatever the others are up to, but never while
-  // a ball dropped again is still on its way, nor while a geyser is about to come up or is up, nor
-  // while a gimmick is under way; whoever that one threw then gets the same time to come down.
+  // has come to rest, or once the ones still jostling in the slots have been down there a moment,
+  // but never while a ball dropped again is still on its way, nor while a geyser is about to come up
+  // or is up, nor while a gimmick is under way; whoever that one threw then gets as long to come down.
   const { world, owners } = round;
   const time = world.time;
   const taken = round.wins ? [...round.wins].every((slot) => owners.has(slot)) : owners.size === round.players.length;
+  world.decided = taken;
   if (!taken) {
     round.decidedSince = null;
     round.downSince = null;
     return;
   }
   round.decidedSince ??= time;
-  if (world.balls.some((b) => b.charged) && time - round.decidedSince < REDROP_WAIT) return;
   if (world.geyser) return;
   if (gimmicksBusy(world)) {
     round.decidedSince = time;
@@ -230,7 +228,8 @@ export function stepRound(round, emit = () => {}) {
   else round.downSince = null;
   const still = world.balls.every((b) => b.settled);
   const down = round.downSince !== null && time - round.downSince >= DOWN_HOLD;
-  if (!still && !down && time - round.decidedSince < STRAGGLER_WAIT) return;
+  const ready = (still || down) && !world.balls.some((b) => b.charged);
+  if (!ready && time - round.decidedSince < RESULT_WAIT) return;
   round.done = true;
   // winners: the winning slots left to right, each with the player whose ball holds it.
   round.winners = [...(round.wins ?? owners.keys())].sort((a, b) => a - b).map((slot) => ({ slot, player: owners.get(slot).player }));

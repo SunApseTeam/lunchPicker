@@ -347,10 +347,10 @@ test('a ball left sitting on a lid, with nowhere to slide to, is dropped again, 
   assert.ok(round.world.balls[0].charged, 'glows on the way down');
 });
 
-test('the result waits for a ball dropped again to find a slot, however long the winners have held theirs', () => {
+// Two balls, the second held up in the air until the first has held a winning slot for 6 seconds.
+function lateRound(charged) {
   const board = createBoard(equalWidths(2), physics.radius, []);
   const round = createRound(board, [{ physics, x: board.width * 0.25 }, { physics, x: board.width * 0.75 }], mulberry32(3));
-  // Hold the second ball up in the air, glowing as if on its way down again.
   const [, late] = round.world.balls;
   const held = late.pts.map((q) => ({ ...q }));
   const hold = () => late.pts.forEach((q, i) => Object.assign(q, held[i]));
@@ -360,7 +360,7 @@ test('the result waits for a ball dropped again to find a slot, however long the
   }
   const [slot] = round.owners.keys();
   round.wins = new Set([slot]);
-  late.charged = true;
+  late.charged = charged;
   for (let i = 0; i < 6 / DT; i++) {
     stepRound(round);
     hold();
@@ -368,7 +368,15 @@ test('the result waits for a ball dropped again to find a slot, however long the
   assert.ok(!round.done, 'not called while it is still on its way');
   for (let i = 0; i < 30 / DT && !round.done; i++) stepRound(round);
   assert.ok(round.done, 'called once it has landed');
-  assert.ok(!late.charged, 'it had found a slot by then');
+  return late;
+}
+
+test('the result waits for everyone to come down, however long the winners have held their slots', () => {
+  assert.notEqual(lateRound(false).zone, null);
+});
+
+test('the result waits for a ball dropped again to find a slot', () => {
+  assert.ok(!lateRound(true).charged);
 });
 
 // A round of two balls on six slots, the first resting in slot 2 and the second, dropped again,
