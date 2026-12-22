@@ -2,6 +2,7 @@ import { menuIcon } from '../../domain/icon.js';
 import { floorAt } from '../../domain/physics.js';
 import { BUBBLE_FONT } from './bench.js';
 import { FRAME, cameraTarget, createCamera, followCamera, onScreen } from './camera.js';
+import { createGimmickFx } from './gimmick-fx.js';
 import { createGround } from './ground.js';
 import { BUTTON, createSpringFx } from './spring-fx.js';
 import { drawGeyser, drawGeyserWarning } from './geyser.js';
@@ -29,6 +30,8 @@ const HEDGE = 90;
 // Room under the waiting line for the members' names and the menus they voted for, above where
 // thick walls begin.
 const NAME_ROOM = 72;
+// Room over a ball for the gull carrying it, under the ball's speech bubble.
+const HOLDER_ROOM = 70;
 
 // Measured in simulated rounds: knocks run from about 100 (a graze) to 1000+ (a straight drop
 // onto a peg), and the fastest tenth of falling is above 750.
@@ -42,6 +45,7 @@ export function createRenderer(canvas) {
   const ground = createGround();
   const fx = createSpringFx(ctx);
   const vines = createVines(ctx);
+  const gimmicks = createGimmickFx(ctx);
   let theme = themeById('meadow');
   const flash = new Map();
   // slot -> when its lid started closing, so the lid can slide shut.
@@ -88,6 +92,7 @@ export function createRenderer(canvas) {
   }
 
   function onEvent(event, now) {
+    gimmicks.onEvent(event, now);
     if (event.type === 'hit') {
       hurt(event.ball, event.speed, now);
       // Ball-on-ball knocks (plain contact or a slot bounce) hurt both.
@@ -100,6 +105,27 @@ export function createRenderer(canvas) {
       burst(event.ball.cx, event.ball.cy, '#7cc04f', event.action === 'release' ? 12 : 16, 420);
       burst(event.ball.cx, event.ball.cy, '#d4f2a0', 8, 300);
       if (event.from) hurt(event.from, 900, now);
+    } else if (event.type === 'grab') {
+      hurt(event.ball, 900, now);
+      burst(event.ball.cx, event.ball.cy, '#ffffff', 18, 420);
+    } else if (event.type === 'swap') {
+      for (const b of event.balls) {
+        hurt(b, 700, now);
+        burst(b.cx, b.cy, '#c98bff', 26, 620);
+        burst(b.cx, b.cy, '#ffe27a', 12, 480);
+      }
+    } else if (event.type === 'toss') {
+      for (const b of event.balls) hurt(b, 1100, now);
+      burst(event.device.x, event.device.y - 20, '#ff8a3c', 26, 760);
+      burst(event.device.x, event.device.y - 20, '#ffd76a', 16, 620);
+    } else if (event.type === 'fire') {
+      hurt(event.ball, 1100, now);
+      burst(event.ball.cx, event.ball.cy, '#ffb52e', 30, 820);
+      burst(event.ball.cx, event.ball.cy, '#d9dbe2', 22, 420);
+    } else if (event.type === 'snowburst') {
+      for (const b of event.targets) hurt(b, 1100, now);
+      burst(event.ball.cx, event.ball.cy, '#ffffff', 44, 820);
+      burst(event.ball.cx, event.ball.cy, '#bfe2f5', 24, 620);
     } else if (event.type === 'gush') {
       hurt(event.ball, 1100, now);
       burst(event.ball.cx, event.ball.cy, '#ffffff', 16, 620);
@@ -335,6 +361,7 @@ export function createRenderer(canvas) {
       });
     }
     vines.draw(board, world, now);
+    gimmicks.drawUnder(board, world, now);
     drawGeyser(ctx, board, world);
     drawRipples(now);
   }
@@ -901,10 +928,12 @@ export function createRenderer(canvas) {
       lifted(b, () => {
         if (b.charged) fx.drawCharge(b, now);
         drawBall(b, now, memberOf?.(b), faces);
+        gimmicks.drawSnow(b);
         if (b.charged) fx.drawChargeSparkles(b, now);
         drawMenuBadge(b, menuOf?.(b));
       });
     }
+    gimmicks.drawOver(board, world, now);
     fx.drawBursts(now);
     drawGeyserWarning(ctx, board, world);
     // Falling members' lines go over every ball, so no ball hides another one's bubble. They keep
@@ -915,7 +944,7 @@ export function createRenderer(canvas) {
     };
     for (const b of balls) {
       const said = bench?.shoutOf(memberOf?.(b), now);
-      if (said) lifted(b, () => drawBubble(said.line, { x: b.cx, y: b.cy, r: b.R }, now - said.at, said.life, all, said.member.color));
+      if (said) lifted(b, () => drawBubble(said.line, { x: b.cx, y: b.cy, r: b.R + (b.held ? HOLDER_ROOM : 0) }, now - said.at, said.life, all, said.member.color));
     }
     drawParticles(dt);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);

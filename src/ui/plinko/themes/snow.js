@@ -51,6 +51,7 @@ export const snowfield = {
   dropLine: 'rgba(110, 140, 180, 0.4)',
   wood: { fill: '#b98a62', ink: '#7d5638' },
   wall: WALL,
+  features: ['drift'],
   poke: ['#ffffff', '#cfe3ff'],
 
   // Snow with soft blue drifts, wind ridges and sparkles.

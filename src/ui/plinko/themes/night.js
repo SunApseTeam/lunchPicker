@@ -29,6 +29,7 @@ export const night = {
   dropLine: 'rgba(200, 210, 255, 0.35)',
   wood: { fill: '#8f80c4', ink: '#4c3f86' },
   wall: WALL,
+  features: ['moon'],
   poke: ['#fff3c4', '#b9c4ff'],
 
   // Deep blue with faint nebulae and a field of stars.

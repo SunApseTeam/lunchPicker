@@ -1,6 +1,7 @@
 import { createLunchService } from '../../application/lunch.js';
 import { todayString } from '../../domain/date.js';
-import { DT, boardWidth, createBoard, maxSlots, mulberry32, randomBumpers, randomVineField, slotWidthsWithTrigger } from '../../domain/physics.js';
+import { randomField } from '../../domain/gimmicks.js';
+import { DT, boardWidth, createBoard, maxSlots, mulberry32, randomBumpers, slotWidthsWithTrigger } from '../../domain/physics.js';
 import { createRound, stepAfter, stepRound } from '../../domain/round.js';
 import { menuIcon } from '../../domain/icon.js';
 import { BALL, DEFAULT_SETTINGS } from '../../domain/settings.js';
@@ -19,7 +20,7 @@ import { createIconPicker } from './icon-picker.js';
 import { createLinesEditor } from './lines-editor.js';
 import { createMenuPanel } from './menu-panel.js';
 import { SLOT_COLORS, createRenderer } from './render.js';
-import { THEMES, themeById } from './themes/index.js';
+import { THEMES, featuresOf } from './themes/index.js';
 import { createSettingsDialog } from './settings-dialog.js';
 import { createStatsPanel } from './stats-panel.js';
 import { createTagEditor } from './tag-editor.js';
@@ -96,12 +97,12 @@ let board = null;
 // 칸 섞기 draws a new one.
 let bumperSeed = Math.random() * 2 ** 32;
 let slotSeed = Math.random() * 2 ** 32;
-// n slots for the balls, k of them winning, with the trigger slot slipped in among them. A map
-// with a feature of its own (the 계곡's vines in place of the pegs) draws it for the board too.
+// n slots for the balls, k of them winning, with the trigger slot slipped in among them. The map's
+// gimmicks (domain/gimmicks.js) are laid out on the board too.
 function layOut(n, k) {
   const rng = mulberry32(bumperSeed);
   const bumpers = randomBumpers(rng, boardWidth(n + 1), settings.rows);
-  const field = themeById(settings.theme).feature === 'vines' ? randomVineField(rng, boardWidth(n + 1), settings.rows) : null;
+  const field = randomField(featuresOf(settings.theme), rng, boardWidth(n + 1), settings.rows);
   const draw = mulberry32(slotSeed);
   const at = Math.floor(draw() * (n + 1));
   const kinds = shuffle(Array.from({ length: n }, (_, i) => (k === 0 ? 'wait' : i < k ? 'win' : 'lose')), draw);
@@ -307,6 +308,13 @@ function onEngineEvent(event) {
     audio.geyser(event.x, board.width);
   } else if (event.type === 'gush') {
     bench.shout(who(event.ball), 'bounce', now);
+  } else if (event.type === 'touch') {
+    audio.gimmick(event.device.kind, event.device.x, board.width);
+    bench.shout(who(event.ball), 'trigger', now);
+  } else if (['grab', 'fire', 'snowburst', 'swap', 'toss', 'float', 'reverse', 'aboard'].includes(event.type)) {
+    const hit = event.balls ?? event.targets ?? (event.ball ? [event.ball] : []);
+    if (event.on !== false) audio.gimmick(event.skin ?? event.type, hit[0]?.cx ?? board.width / 2, board.width);
+    for (const ball of hit) bench.shout(who(ball), 'bounce', now);
   } else if (event.type === 'claim' && event.win && phase.round.wins) {
     // Into a winning slot: a burst of colour over it.
     renderer.celebrate(board, [event.slot]);
@@ -531,13 +539,13 @@ const linesEditor = createLinesEditor({
 });
 
 function applySettings(next) {
-  const boardChanged = next.rows !== settings.rows || themeById(next.theme).feature !== themeById(settings.theme).feature;
+  const boardChanged = next.rows !== settings.rows || next.theme !== settings.theme;
   settings = next;
   saveSettings(settings);
   audio.setMuted(!settings.sound);
   renderer.setTheme(settings.theme);
   renderThemes();
-  // A longer or shorter drop, or a map with other features, needs a new board; one in play keeps
+  // A longer or shorter drop, or another map with its own gimmicks, needs a new board; one in play keeps
   // its own until the next round.
   if (boardChanged) rebuildBoard();
   settingsDialog.render();
@@ -812,6 +820,7 @@ if (new URLSearchParams(location.search).has('debug')) {
     trigger: () => ({ slot: board.triggerSlot, opened: phase.round?.trigger.openAt ?? null, pressed: phase.round?.trigger.at ?? null }),
     swinging: () => (phase.round?.world.vines ?? []).filter((v) => v.ball).length,
     geyser: () => phase.round?.world.geyser ?? null,
+    gimmicks: () => ({ devices: board.devices, doing: (phase.round?.world.actions ?? []).map((a) => a.skin ?? a.kind), held: (phase.round?.world.balls ?? []).filter((b) => b.held).length, snow: (phase.round?.world.balls ?? []).filter((b) => b.snow).length }),
     said: () => (phase.stage?.balls ?? []).map((b) => bench.shoutOf(b.member, performance.now() / 1000)?.line ?? null),
   };
 }

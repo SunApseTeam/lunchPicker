@@ -210,6 +210,61 @@ export function createAudio() {
       thump(2600, 0.4, 0.28, pan);
       voice('sine', 70, 0.6, 0.6, now, pan, 260);
     },
+    // A gimmick set off (by the kind of thing touched) or doing its work (by what happened).
+    gimmick(kind, x, boardWidth) {
+      if (muted || !ctx) return;
+      const now = ctx.currentTime;
+      const pan = (x / boardWidth) * 1.6 - 0.8;
+      // The gull: hoarse falling cries.
+      const cry = (n) => {
+        for (let i = 0; i < n; i++) voice('sawtooth', 1500 - i * 80, 0.13, 0.2, now + i * 0.17, pan, 780);
+      };
+      const play = {
+        nest: () => cry(3),
+        gull: () => cry(1),
+        // A mushroom's chime, then a slide up for one and down for the other as they trade.
+        swap: () => {
+          for (let i = 0; i < 6; i++) voice('sine', 660 * 1.19 ** i, 0.12, 0.16, now + i * 0.06, pan);
+          voice('triangle', 300, 0.14, 0.4, now, -0.5, 1200);
+          voice('triangle', 1200, 0.14, 0.4, now, 0.5, 300);
+        },
+        drift: () => thump(420, 0.5, 0.22, pan),
+        snowburst: () => {
+          thump(500, 0.9, 0.2, pan);
+          thump(2600, 0.3, 0.25, pan);
+        },
+        moon: () => [0, 4, 7, 11].forEach((s, i) => voice('sine', 440 * 2 ** (s / 12), 0.14, 0.8, now + i * 0.12, pan)),
+        float: () => voice('sine', 180, 0.3, 1.6, now, 0, 640),
+        bell: () => {
+          voice('sine', 2090, 0.32, 1.1, now, pan);
+          voice('sine', 4180, 0.12, 0.7, now, pan);
+        },
+        sticks: () => {
+          thump(2400, 0.5, 0.04, pan);
+          voice('triangle', 1500, 0.16, 0.05, now, pan);
+        },
+        toss: () => {
+          thump(5200, 0.4, 0.28, pan);
+          voice('triangle', 240, 0.24, 0.3, now, pan, 900);
+        },
+        cannon: () => {
+          for (let i = 0; i < 6; i++) voice('square', 1300 + i * 90, 0.05, 0.05, now + i * 0.11, pan);
+        },
+        fire: () => {
+          thump(300, 1, 0.28, pan);
+          voice('sine', 130, 0.8, 0.5, now, pan, 34);
+        },
+        aboard: () => [0, 4, 7].forEach((s, i) => voice('triangle', 523 * 2 ** (s / 12), 0.13, 0.18, now + i * 0.09, pan)),
+        lever: () => {
+          for (let i = 0; i < 4; i++) voice('square', i % 2 ? 620 : 880, 0.09, 0.17, now + i * 0.17, 0);
+        },
+        reverse: () => {
+          thump(260, 0.7, 0.2, 0);
+          voice('sawtooth', 90, 0.16, 0.5, now, 0, 220);
+        },
+      };
+      play[kind]?.();
+    },
     win(count) {
       if (muted || !ctx) return;
       const at = ctx.currentTime + 0.05;
