@@ -1,3 +1,4 @@
+import { gimmicksBusy, startGimmicks, stepGimmicks } from './gimmicks.js';
 import { DT, GEYSER, blast, createWorld, dropBall, gush, removeBall, springSlots, stepWorld } from './physics.js';
 
 const DROP_MARGIN = 30;
@@ -58,6 +59,7 @@ export function createRound(board, players, rng, wins = null, { chaosDelay = 0 }
   // geyser: the one bubbling or shooting up, { x, from, gushAt, until, hit }, or null.
   const wet = board.vines.length > 0;
   world.geyser = null;
+  startGimmicks(world);
   // owners: slot -> the ball that claimed it.
   // trigger: when the trigger slot opened, and who pressed its button and when. It works once a
   // round, and its slot is covered again soon after.
@@ -108,7 +110,7 @@ function geysers(round, emit) {
 // comes down on may lose it.
 function popSpikes(round, emit) {
   for (const ball of round.world.balls) {
-    if (!ball.spiked) continue;
+    if (!ball.spiked || ball.held) continue;
     const targets = blast(round.world, ball);
     if (targets.length === 0) continue;
     ball.spiked = false;
@@ -150,6 +152,7 @@ function claimSlots(round, emit) {
       owners.set(ball.slot, ball);
       ball.charged = false;
       ball.spiked = false;
+      ball.snow = 0;
       emit({ type: 'claim', ball, slot: ball.slot, win: !round.wins || round.wins.has(ball.slot) });
     }
   }
@@ -184,7 +187,7 @@ function pressTrigger(round, emit) {
   }
   const x0 = board.slotEdges[slot] - BUTTON_REACH_SIDE;
   const x1 = board.slotEdges[slot + 1] + BUTTON_REACH_SIDE;
-  const ball = world.balls.find((b) => b.cx > x0 && b.cx < x1 && b.bottom > board.dividerTop - BUTTON_REACH);
+  const ball = world.balls.find((b) => !b.held && b.cx > x0 && b.cx < x1 && b.bottom > board.dividerTop - BUTTON_REACH);
   if (!ball) return;
   trigger.by = ball;
   trigger.at = world.time;
@@ -197,6 +200,7 @@ export function stepRound(round, emit = () => {}) {
   stepWorld(round.world, emit);
   popSpikes(round, emit);
   geysers(round, emit);
+  stepGimmicks(round.world, emit);
   pressTrigger(round, emit);
   offLids(round, emit);
   claimSlots(round, emit);
@@ -204,7 +208,8 @@ export function stepRound(round, emit = () => {}) {
   // straggler landing late can still knock a winner out of its slot. It is called once everyone
   // has come to rest, once the ones still jostling in the slots have been down there a moment, or
   // once the winners have held their slots a while, whatever the others are up to, but never while
-  // a ball dropped again is still on its way, nor while a geyser is about to come up or is up.
+  // a ball dropped again is still on its way, nor while a geyser is about to come up or is up, nor
+  // while a gimmick is under way; whoever that one threw then gets the same time to come down.
   const { world, owners } = round;
   const time = world.time;
   const taken = round.wins ? [...round.wins].every((slot) => owners.has(slot)) : owners.size === round.players.length;
@@ -216,6 +221,11 @@ export function stepRound(round, emit = () => {}) {
   round.decidedSince ??= time;
   if (world.balls.some((b) => b.charged) && time - round.decidedSince < REDROP_WAIT) return;
   if (world.geyser) return;
+  if (gimmicksBusy(world)) {
+    round.decidedSince = time;
+    round.downSince = null;
+    return;
+  }
   if (world.balls.every((b) => b.settled || b.zone !== null)) round.downSince ??= time;
   else round.downSince = null;
   const still = world.balls.every((b) => b.settled);

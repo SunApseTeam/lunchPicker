@@ -117,6 +117,12 @@ const VINE_BUMP = 350;
 // round.js).
 export const GEYSER = { half: 130, height: 700, speed: 1500, side: 350 };
 
+// The 공장 map's conveyor belts: half as thick as this, carrying what lies on them along at
+// world.beltSpeed (negative while they run backwards), gripping it this much each step.
+export const BELT_HALF = 10;
+const BELT_GRIP = 0.3;
+const WHEEL_HUB = 18;
+
 const SETTLE_RADIUS = 5;
 const SETTLE_TIME = 0.35;
 const SHAKE_RADIUS = 10;
@@ -213,7 +219,7 @@ export function boardWidth(slotCount) {
 // Even rows leave 116px to the wall, wider than a ball. Odd rows stop well short of the
 // wall and get a half-round bump centred on it, which always pushes balls inward:
 // any gap narrower than a ball between a peg and the wall becomes a pocket.
-function pegColumns(width, row) {
+export function pegColumns(width, row) {
   const first = row % 2 === 1 ? PEG_MARGIN + GEOMETRY.colGap / 2 : PEG_MARGIN;
   const xs = [];
   for (let x = first; x <= width - first + 1; x += GEOMETRY.colGap) xs.push(x);
@@ -325,9 +331,15 @@ export const FIXED_BUMPERS = [
 ];
 
 // triggerSlot: which slot is the spring trigger's, or none. See slotWidthsWithTrigger. rows: how
-// many peg rows; more make the drop longer, the slots lower down and the board taller. vineField:
-// the 계곡 map's vines from randomVineField, in place of the pegs and bumpers, or none.
-export function createBoard(slotWidths, radius = BALL.size, bumpers = FIXED_BUMPERS, triggerSlot = null, rows = GEOMETRY.pegRows, vineField = null) {
+// many peg rows; more make the drop longer, the slots lower down and the board taller. field: what
+// the map adds to the board this round, or nothing (see randomField in gimmicks.js):
+// - vines, branches: the 계곡 map's, from randomVineField, in place of the pegs and bumpers;
+// - devices: things a ball sets off by touching them, { kind, x, y, r, solid }. A solid one is an
+//   obstacle, the others let balls through;
+// - belts: conveyor belts, { x0, x1, y, dir };
+// - wheel: the big wheel, { x, y }, whose hub is an obstacle;
+// - cleared(x, y): whether a peg or bumper there has to make room for these.
+export function createBoard(slotWidths, radius = BALL.size, bumpers = FIXED_BUMPERS, triggerSlot = null, rows = GEOMETRY.pegRows, field = null) {
   const g = { ...GEOMETRY, pegRows: rows };
   const width = boardWidth(slotWidths.length);
   const total = slotWidths.reduce((a, b) => a + b, 0);
@@ -340,14 +352,23 @@ export function createBoard(slotWidths, radius = BALL.size, bumpers = FIXED_BUMP
   // Dividers are lower than a ball is tall, in proportion to it, so balls of every size can
   // bounce over them about as often.
   const dividerTop = floorY - radius * DIVIDER_PER_RADIUS;
-  const pegs = buildPegs(g, width, bumpers, !vineField);
+  const pegs = buildPegs(g, width, bumpers, !field?.vines?.length).filter((p) => p.kind === 'wall' || !field?.cleared?.(p.x, p.y));
+  const devices = field?.devices ?? [];
+  const belts = field?.belts ?? [];
+  const wheel = field?.wheel ?? null;
+  const solid = [
+    ...devices.filter((d) => d.solid),
+    ...(wheel ? [{ x: wheel.x, y: wheel.y, r: WHEEL_HUB, kind: 'hub' }] : []),
+    // The rounded ends of a belt; its flat top and bottom are dealt with in collideStatic.
+    ...belts.flatMap((b) => [b.x0, b.x1].map((x) => ({ x, y: b.y, r: BELT_HALF, kind: 'belt' }))),
+  ];
   const caps = dividers.map((x) => ({ x, y: dividerTop, r: g.dividerHalfWidth, kind: 'divider' }));
   return {
     ...g,
     width,
     ballRadius: radius,
     pegs,
-    obstacles: pegs.concat(caps),
+    obstacles: pegs.concat(solid, caps),
     pegBottom,
     dividerTop,
     // Lids sit just above the divider caps, so a ball sliding along one does not snag on a cap.
@@ -358,8 +379,11 @@ export function createBoard(slotWidths, radius = BALL.size, bumpers = FIXED_BUMP
     slotEdges,
     dividers,
     triggerSlot,
-    vines: vineField?.vines ?? [],
-    branches: vineField?.branches ?? [],
+    vines: field?.vines ?? [],
+    branches: field?.branches ?? [],
+    devices,
+    belts,
+    wheel,
   };
 }
 
@@ -370,27 +394,21 @@ export function springSlots(world, also = []) {
   const { rng } = world;
   const thrown = world.balls.filter((b) => b.zone !== null || also.includes(b));
   for (const b of thrown) {
-    setVelocity(b, (rng() * 2 - 1) * SPRING_SIDE, -(SPRING_SPEED + rng() * 300));
-    b.flyingUntil = world.time + SPRING_FLIGHT;
-    // In the air at once: no slot drag, and its slot bounces start afresh.
-    b.bounceAt = world.time;
-    b.slotBounces = 0;
+    fling(world, b, (rng() * 2 - 1) * SPRING_SIDE, -(SPRING_SPEED + rng() * 300), SPRING_FLIGHT);
   }
   return thrown;
 }
 
 // Sets off ball's spikes if another ball is within their reach: each one there is thrown up and
-// away from it. Returns the balls thrown, none while nobody is that close.
-export function blast(world, ball) {
+// away from it. Returns the balls thrown, none while nobody is that close. A snowball goes off the
+// same way, reaching farther and throwing harder the more snow is on it.
+export function blast(world, ball, reach = BLAST_REACH, power = 1) {
   const { rng } = world;
-  const thrown = world.balls.filter((b) => b !== ball && Math.hypot(b.cx - ball.cx, b.cy - ball.cy) < b.R + ball.R + BLAST_REACH);
+  if (ball.held) return [];
+  const thrown = world.balls.filter((b) => b !== ball && !b.held && Math.hypot(b.cx - ball.cx, b.cy - ball.cy) < b.R + ball.R + reach);
   for (const b of thrown) {
     const side = Math.sign(b.cx - ball.cx) || (rng() < 0.5 ? -1 : 1);
-    offVine(world, b);
-    setVelocity(b, side * BLAST_SIDE * (0.85 + rng() * 0.3), -BLAST_UP * (0.9 + rng() * 0.2));
-    // In the air at once: no slot drag, and its slot bounces start afresh.
-    b.bounceAt = world.time;
-    b.slotBounces = 0;
+    fling(world, b, side * BLAST_SIDE * power * (0.85 + rng() * 0.3), -BLAST_UP * power * (0.9 + rng() * 0.2));
   }
   if (thrown.length > 0) {
     setVelocity(ball, ball.vx * 0.3, -BLAST_RECOIL);
@@ -403,13 +421,9 @@ export function blast(world, ball) {
 // already. Returns the balls thrown.
 export function gush(world, x, hit) {
   const { rng, board } = world;
-  const thrown = world.balls.filter((b) => !hit.has(b) && Math.abs(b.cx - x) < GEYSER.half && b.cy > board.floorY - GEYSER.height);
+  const thrown = world.balls.filter((b) => !hit.has(b) && !b.held && Math.abs(b.cx - x) < GEYSER.half && b.cy > board.floorY - GEYSER.height);
   for (const b of thrown) {
-    offVine(world, b);
-    setVelocity(b, b.vx * 0.3 + (rng() * 2 - 1) * GEYSER.side, -(GEYSER.speed + rng() * 400));
-    b.flyingUntil = world.time + SPRING_FLIGHT;
-    b.bounceAt = world.time;
-    b.slotBounces = 0;
+    fling(world, b, b.vx * 0.3 + (rng() * 2 - 1) * GEYSER.side, -(GEYSER.speed + rng() * 400), SPRING_FLIGHT);
   }
   return thrown;
 }
@@ -455,7 +469,7 @@ export function createWorld(board, rng, physics = physicsFrom(BALL)) {
   // closed: empty slots with a lid over them. The round decides which. vines: one per board vine,
   // with the ball swinging on it, if any (see swingVines).
   const vines = board.vines.map((vine) => ({ vine, ball: null, dir: 0, since: 0, taut: false }));
-  return { board, rng, physics, time: 0, balls: [], nextId: 1, touching: new Set(), closed: new Set(), endgame: false, vines };
+  return { board, rng, physics, time: 0, gravity: board.gravity, beltSpeed: 0, balls: [], nextId: 1, touching: new Set(), closed: new Set(), endgame: false, vines };
 }
 
 // A closed slot has a lid just above the divider tops: a ball coming down onto it lands there as
@@ -540,6 +554,56 @@ export function dropBall(world, x, vx = 0, phys = world.physics, y = world.board
   };
   world.balls.push(ball);
   return ball;
+}
+
+// Takes hold of a ball: from now on it hangs exactly at (x, y), feeling no gravity and passing
+// through everything, until it is let go. Move it by holding it somewhere else each step.
+export function hold(world, ball, x, y) {
+  offVine(world, ball);
+  ball.held = { x, y };
+}
+
+// Lets go of a held ball, sending it off at this velocity.
+export function letGo(world, ball, vx, vy) {
+  ball.held = null;
+  fling(world, ball, vx, vy);
+}
+
+// Sends a ball off at this velocity, wherever it is: off its vine, and in the air at once, with no
+// slot drag and its slot bounces starting afresh. free: how long it flies through the pegs while it
+// is rising.
+export function fling(world, ball, vx, vy, free = 0) {
+  offVine(world, ball);
+  setVelocity(ball, vx, vy);
+  ball.bounceAt = world.time;
+  ball.slotBounces = 0;
+  if (free > 0) ball.flyingUntil = world.time + free;
+}
+
+// Pushes a ball along for one step at this acceleration.
+export function push(ball, ax, ay) {
+  for (const p of ball.pts) {
+    p.px -= ax * DT * DT;
+    p.py -= ay * DT * DT;
+  }
+}
+
+// Two balls trade places, and with them how fast they were going.
+export function swapPlaces(world, a, b) {
+  const was = [a, b].map((o) => ({ x: o.cx, y: o.cy, vx: o.vx, vy: o.vy }));
+  for (const [ball, to] of [[a, was[1]], [b, was[0]]]) {
+    offVine(world, ball);
+    translate(ball, to.x - ball.cx, to.y - ball.cy);
+    // Or the jump would count as speed.
+    ball.prevCx = ball.cx;
+    ball.prevCy = ball.cy;
+    // At rest or not, it has to settle anew where it now is.
+    ball.settled = false;
+    ball.slot = null;
+    ball.calmSince = world.time;
+    ball.still = { x: ball.cx, y: ball.cy, since: world.time };
+    fling(world, ball, to.vx, to.vy);
+  }
 }
 
 export function removeBall(world, ball) {
@@ -726,7 +790,10 @@ function expel(b, ob) {
   translate(b, ux * shift, uy * shift);
 }
 
+const PASSED_FLYING = new Set(['peg', 'bumper', 'hub', 'belt']);
+
 function collideStatic(world, b) {
+  if (b.held) return;
   const { board } = world;
   const floor = floorUnder(world, b);
   const friction = floor === board.lidY ? LID_FRICTION : FLOOR_FRICTION;
@@ -734,7 +801,7 @@ function collideStatic(world, b) {
   // Sprung and still rising: through the pegs and bumpers.
   const flying = b.flyingUntil > world.time && b.vy < 0;
   for (const ob of board.obstacles) {
-    if (flying && (ob.kind === 'peg' || ob.kind === 'bumper')) continue;
+    if (flying && (ob.solid || PASSED_FLYING.has(ob.kind))) continue;
     if (Math.abs(b.cx - ob.x) > reach + ob.r || Math.abs(b.cy - ob.y) > reach + ob.r) continue;
     if (inside(b.pts, ob.x, ob.y)) {
       expel(b, ob);
@@ -755,6 +822,7 @@ function collideStatic(world, b) {
       }
     }
   }
+  if (!flying) for (const belt of board.belts) rideBelt(world, b, belt);
   for (const p of b.pts) {
     if (p.y > board.dividerTop - 4) {
       for (const x of board.dividers) {
@@ -789,8 +857,23 @@ function collideStatic(world, b) {
   }
 }
 
+// A belt's flat run: skin is kept off it, and what lies on top is drawn along with it.
+function rideBelt(world, b, belt) {
+  if (b.cx < belt.x0 - b.R * 1.6 || b.cx > belt.x1 + b.R * 1.6 || Math.abs(b.cy - belt.y) > b.R * 1.6 + BELT_HALF) return;
+  // A ball crushed or thrown onto it hard enough can end up with the belt inside it: out as one,
+  // back to the side most of it is on.
+  const nearest = { x: Math.min(Math.max(b.cx, belt.x0), belt.x1), y: belt.y, r: BELT_HALF };
+  if (inside(b.pts, nearest.x, nearest.y)) expel(b, nearest);
+  const step = belt.dir * world.beltSpeed * DT;
+  for (const p of b.pts) {
+    const x = Math.min(Math.max(p.x, belt.x0), belt.x1);
+    if (!pushPointOut(p, x, belt.y, BELT_HALF + POINT_R, 0) || p.y > belt.y) continue;
+    p.px += (p.x - p.px - step) * BELT_GRIP;
+  }
+}
+
 function collideBalls(world) {
-  const balls = world.balls;
+  const balls = world.balls.filter((b) => !b.held);
   // Solver fallback: once two bodies are this deep in each other, edge-by-edge pushes can no
   // longer tell which way is out, so the whole balls are pulled apart first.
   for (let i = 0; i < balls.length; i++) {
@@ -846,12 +929,12 @@ function touches(a, b) {
 function assignZones(world) {
   const { board, balls } = world;
   for (const b of balls) {
-    b.zone = b.bottom > board.dividerTop + 8 ? slotAt(board, b.cx) : null;
+    b.zone = !b.held && b.bottom > board.dividerTop + 8 ? slotAt(board, b.cx) : null;
     b.stacked = false;
   }
   for (let pass = 0; pass < 2; pass++) {
     for (const b of balls) {
-      if (b.zone !== null) continue;
+      if (b.zone !== null || b.held) continue;
       const base = balls.find((o) => o.zone !== null && o.cy > b.cy && slotAt(board, b.cx) === o.zone && touches(b, o));
       if (base) {
         b.zone = base.zone;
@@ -879,7 +962,7 @@ function slotBounces(world, emit) {
   const { board, balls, rng } = world;
   for (const a of balls) {
     const landedOnBall = a.zone === null || a.stacked;
-    if (!landedOnBall || world.time - a.bounceAt < 0.35) continue;
+    if (!landedOnBall || a.held || world.time - a.bounceAt < 0.35) continue;
     const base = balls.find((b) => b !== a && b.zone !== null && !b.stacked && b.cy > a.cy && Math.hypot(b.vx, b.vy) < 80 && touches(a, b));
     if (!base || a.slotBounces >= (base.settled ? MAX_SETTLED_BOUNCES : MAX_SLOT_BOUNCES)) continue;
     const dx = a.cx - base.cx;
@@ -946,7 +1029,7 @@ function holdOnVines(world) {
 // on the far upswing or at the top of its swing, or when it has held on long enough, and leaps on.
 function swingVines(world, emit) {
   const now = world.time;
-  const free = (o, vine) => !o.vine && o.zone === null && !(now - o.vineAt < (o.lastVine === vine ? VINE_REGRAB : VINE_REST));
+  const free = (o, vine) => !o.vine && !o.held && o.zone === null && !(now - o.vineAt < (o.lastVine === vine ? VINE_REGRAB : VINE_REST));
   for (const v of world.vines) {
     const { vine } = v;
     if (v.ball && !world.balls.includes(v.ball)) v.ball = null;
@@ -1015,7 +1098,8 @@ function updateBall(world, b, emit) {
   }
   // A ball making no progress outside the slots (balanced or wedged on a peg) gets a shake,
   // like tapping a real board: toward the middle near a wall, harder each time it repeats.
-  if (b.zone === null && stillFor(b.shake, b, SHAKE_RADIUS, now) > SHAKE_TIME) {
+  if (b.held) b.shake.since = now;
+  else if (b.zone === null && stillFor(b.shake, b, SHAKE_RADIUS, now) > SHAKE_TIME) {
     const nearWall = b.cx < 220 || b.cx > board.width - 220;
     const side = nearWall ? Math.sign(board.width / 2 - b.cx) : rng() < 0.5 ? -1 : 1;
     const power = 1 + 0.5 * Math.min(b.shake.count, 4);
@@ -1061,10 +1145,15 @@ function bounceOffFloor(b) {
 function emitContacts(world, emit, before) {
   const { board } = world;
   for (const b of world.balls) {
+    if (b.held) {
+      b.onFloor = false;
+      b.onLid = false;
+      continue;
+    }
     const speed = Math.hypot(b.vx, b.vy);
     for (const ob of b.touching) {
       if (before.get(b)?.has(ob)) continue;
-      if (ob.kind === 'peg' || ob.kind === 'wall') {
+      if (ob.kind === 'peg' || ob.kind === 'wall' || ob.solid) {
         const d = Math.hypot(b.cx - ob.x, b.cy - ob.y) || 1e-6;
         rebound(b, (b.cx - ob.x) / d, (b.cy - ob.y) / d, PEG_RESTITUTION);
         scatter(world, b);
@@ -1088,12 +1177,19 @@ function emitContacts(world, emit, before) {
 }
 
 export function stepWorld(world, emit = () => {}) {
-  const { board } = world;
   const before = new Map(world.balls.map((b) => [b, b.touching]));
   const pairsBefore = world.touching;
   world.touching = new Set();
   for (const b of world.balls) {
     b.touching = new Set();
+    if (b.held) {
+      translate(b, b.held.x - b.cx, b.held.y - b.cy);
+      for (const p of b.pts) {
+        p.px = p.x;
+        p.py = p.y;
+      }
+      continue;
+    }
     // Damping applies to the wobble only (each point's motion relative to the whole ball).
     // Damping whole-ball motion acts like thick air: it ate sideways bounces and made the
     // landing slot follow the starting x.
@@ -1115,7 +1211,7 @@ export function stepWorld(world, emit = () => {}) {
       p.px = p.x;
       p.py = p.y;
       p.x += vx + tilt;
-      p.y += vy + board.gravity * DT * DT;
+      p.y += vy + world.gravity * DT * DT;
     }
   }
   pullOnVines(world);
@@ -1130,7 +1226,7 @@ export function stepWorld(world, emit = () => {}) {
   world.time += DT;
   for (const b of world.balls) {
     b.inVx = b.vx;
-    b.inVy = b.vy + board.gravity * DT;
+    b.inVy = b.vy + world.gravity * DT;
     centroid(b);
     b.vx = (b.cx - (b.prevCx ?? b.cx)) / DT;
     b.vy = (b.cy - (b.prevCy ?? b.cy)) / DT;

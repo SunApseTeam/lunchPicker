@@ -55,7 +55,7 @@ export const canyon = {
   id: 'canyon',
   name: '계곡',
   icon: '🏞️',
-  feature: 'vines',
+  features: ['vines'],
   glow: AQUA,
   pegShadow: 'rgba(20, 70, 90, 0.22)',
   dropLine: 'rgba(30, 90, 110, 0.3)',

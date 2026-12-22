@@ -58,6 +58,7 @@ export const beach = {
   dropLine: 'rgba(150, 110, 60, 0.35)',
   wood: { fill: '#cdb08a', ink: '#8a6c48' },
   wall: WALL,
+  features: ['nest'],
   poke: ['#ffffff', '#bfe9f5'],
 
   // Sand with ripples the tide left, scattered shells and pebbles, and glints.
