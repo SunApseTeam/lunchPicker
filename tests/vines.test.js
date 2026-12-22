@@ -5,12 +5,15 @@ import {
   DT,
   FIXED_BUMPERS,
   GEOMETRY,
+  GEYSER,
+  blast,
   boardWidth,
   branchTop,
   createBoard,
   createWorld,
   dropBall,
   equalWidths,
+  gush,
   mulberry32,
   physicsFrom,
   randomVineField,
@@ -104,6 +107,94 @@ test('a stretchier vine gives under the ball, and a springier one throws it hard
   assert.ok(soft.sank > stiff.sank + 3, `sinks past its length: ${soft.sank.toFixed(1)} vs ${stiff.sank.toFixed(1)}`);
   const strong = swingOn({ ...vine, kick: 1.35 });
   assert.ok(Math.hypot(strong.leapt.vx, strong.leapt.vy) > Math.hypot(stiff.leapt.vx, stiff.leapt.vy), 'leaps off faster');
+});
+
+// A world with one vine and a ball that has just caught it.
+function riding(on = vine) {
+  const world = createWorld(vineBoard({ branches: [], vines: [on] }), mulberry32(1), physics);
+  world.time = (2 * Math.PI - on.phase) / on.rate;
+  const rider = dropBall(world, on.x - 20, 0, physics, on.y + on.length - 15);
+  for (let i = 0; i < 0.5 / DT && !rider.vine; i++) stepWorld(world);
+  assert.ok(rider.vine, 'on the vine');
+  return { world, rider };
+}
+
+test('spikes going off knock a ball off the vine it is swinging on', () => {
+  const { world, rider } = riding();
+  const spiked = dropBall(world, rider.cx - 2 * rider.R - 4, 0, physics, rider.cy);
+  assert.deepEqual(blast(world, spiked), [rider]);
+  assert.equal(rider.vine, null);
+  assert.equal(world.vines[0].ball, null, 'the vine is free again');
+  stepWorld(world);
+  assert.ok(rider.vx > 400 && rider.vy < -400, `thrown up and away: ${rider.vx.toFixed(0)}, ${rider.vy.toFixed(0)}`);
+});
+
+test('a ball running into one on a vine knocks it off and takes the vine, and is not robbed straight back', () => {
+  const { world, rider } = riding();
+  while (world.time - world.vines[0].since < 0.21) stepWorld(world);
+  const thief = dropBall(world, rider.cx - 2 * rider.R - 6, 0, physics, rider.cy);
+  const events = [];
+  for (let i = 0; i < 0.3 / DT; i++) stepWorld(world, (e) => e.type === 'vine' && events.push(e));
+  assert.equal(events[0]?.action, 'steal');
+  assert.equal(events[0].ball, thief);
+  assert.equal(events[0].from, rider);
+  assert.equal(events.filter((e) => e.action === 'steal').length, 1, 'once');
+  assert.ok(!rider.vine, 'the rider fell off');
+});
+
+test('a ball the vine does not reach cannot take it', () => {
+  const { world, rider } = riding();
+  while (world.time - world.vines[0].since < 0.21) stepWorld(world);
+  dropBall(world, rider.cx, 0, physics, rider.cy + 2 * rider.R + 6);
+  const events = [];
+  stepWorld(world, (e) => e.type === 'vine' && events.push(e));
+  assert.ok(!events.some((e) => e.action === 'steal'));
+});
+
+test('a geyser throws up the balls in its water, once each, off a vine too, and no other', () => {
+  const { world, rider } = riding({ ...vine, y: vine.y + 300 });
+  const { floorY } = world.board;
+  const low = dropBall(world, vine.x + 60, 0, physics, floorY - 60);
+  const beside = dropBall(world, vine.x + GEYSER.half + 200, 0, physics, floorY - 60);
+  const above = dropBall(world, vine.x, 0, physics, floorY - GEYSER.height - 100);
+  stepWorld(world);
+  const thrown = gush(world, vine.x, new Set());
+  assert.deepEqual(new Set(thrown), new Set([low, rider]));
+  assert.ok(!rider.vine && !world.vines[0].ball, 'off the vine');
+  assert.deepEqual(gush(world, vine.x, new Set(thrown)), [], 'not twice');
+  stepWorld(world);
+  for (const b of thrown) assert.ok(b.vy < -1200, `shot up: ${b.vy.toFixed(0)}`);
+  for (const b of [beside, above]) assert.ok(b.vy > -100, 'the others stay');
+});
+
+test('the vine map has up to three geysers a round, each a second after its bubbles, and the result waits for them', () => {
+  let seen = 0;
+  for (let seed = 1; seed <= 6; seed++) {
+    const board = createBoard(equalWidths(4), BALL.size, [], null, g.pegRows, randomVineField(mulberry32(seed), boardWidth(4)));
+    const round = createRound(board, Array.from({ length: 4 }, () => ({ physics })), mulberry32(seed));
+    let bubbled = null;
+    let count = 0;
+    for (let i = 0; i < 90 / DT && !round.done; i++) {
+      stepRound(round, (e) => {
+        if (e.type === 'bubble') bubbled = { x: e.x, at: round.world.time };
+        if (e.type === 'geyser') {
+          assert.equal(e.x, bubbled.x, 'where it bubbled');
+          assert.ok(Math.abs(round.world.time - bubbled.at - 1) < 0.02);
+          bubbled = null;
+          count++;
+        }
+        if (e.type === 'done') assert.equal(bubbled, null, 'not called over bubbling water');
+      });
+    }
+    assert.ok(round.done && count <= 3, `${count} geysers`);
+    seen += count;
+  }
+  assert.ok(seen > 0, 'some came up');
+});
+
+test('there are no geysers on the other maps', () => {
+  const round = createRound(createBoard(equalWidths(4)), Array.from({ length: 4 }, () => ({ physics })), mulberry32(1));
+  for (let i = 0; i < 12 / DT && !round.done; i++) stepRound(round, (e) => assert.ok(!['bubble', 'geyser'].includes(e.type)));
 });
 
 test('rounds on the vine map still end with distinct winners, and balls do swing', () => {

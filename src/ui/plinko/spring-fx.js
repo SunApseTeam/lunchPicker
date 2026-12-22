@@ -6,10 +6,15 @@
 // When it is pressed it slams flat with a flash and a ring, every slot's floor kicks up on its
 // spring and wobbles back and "혼란!" pops up across the screen, which stays still. Then the
 // button goes grey and the glass cover slams shut again.
-// A member dropped again glows gold behind a ring of spikes all the way down.
+// A member dropped again glows gold all the way down, behind a ring of spikes until these go off
+// against someone: the spikes fly out on all sides with a flash, a ring and "펑!".
 import { hexToRgba } from './themes/art.js';
 
 const BANNER_TIME = 1.4;
+const BURST_TIME = 0.8;
+const SPIKES = 14;
+// How fast a ring of spikes turns, in radians a second.
+const SPIKE_TURN = 1.8;
 const INK = '#1c1d26';
 // The button is red on every map: it should look like something you must not press.
 export const BUTTON = { cap: '#e3262b', rim: '#6e0d10', glow: '#ff4d42' };
@@ -26,6 +31,12 @@ export function createSpringFx(ctx) {
   const openedAt = new WeakMap();
   const pressedAt = new WeakMap();
   let bannerAt = -10;
+  // Spikes gone off and still on show: { x, y, r, at }, r the radius of the ball that wore them.
+  const bursts = [];
+
+  function burst(ball, now) {
+    bursts.push({ x: ball.cx, y: ball.cy, r: ball.R, at: now });
+  }
 
   function open(board, now) {
     openedAt.set(board, now);
@@ -289,8 +300,8 @@ export function createSpringFx(ctx) {
     }
   }
 
-  // A member dropped again: a golden halo pulsing round them behind a turning ring of sharp
-  // spikes, to say they will burst whoever is in their way. Drawn under the ball.
+  // A member dropped again: a golden halo pulsing round them and, until they go off, a turning
+  // ring of sharp spikes, to say they will blast whoever is in their way. Drawn under the ball.
   function drawCharge(b, now) {
     const pulse = 0.5 + 0.5 * Math.sin(now * 9);
     const halo = ctx.createRadialGradient(b.cx, b.cy, b.R * 0.8, b.cx, b.cy, b.R * (1.7 + 0.2 * pulse));
@@ -300,8 +311,9 @@ export function createSpringFx(ctx) {
     ctx.beginPath();
     ctx.arc(b.cx, b.cy, b.R * 2, 0, Math.PI * 2);
     ctx.fill();
-    const spikes = 14;
-    const turn = now * 1.8;
+    if (!b.spiked) return;
+    const spikes = SPIKES;
+    const turn = now * SPIKE_TURN;
     const base = b.R - 2;
     const tip = b.R + 20 + 4 * pulse;
     const half = Math.PI / spikes;
@@ -322,6 +334,72 @@ export function createSpringFx(ctx) {
     ctx.lineJoin = 'round';
     ctx.stroke();
     ctx.lineJoin = 'miter';
+  }
+
+  // Spikes going off, over the balls: a white flash, a golden ring rolling out, the spikes flying
+  // off the way they pointed, and "펑!".
+  function drawBursts(now) {
+    for (let i = bursts.length - 1; i >= 0; i--) {
+      const { x, y, r, at } = bursts[i];
+      const t = now - at;
+      if (t > BURST_TIME) {
+        bursts.splice(i, 1);
+        continue;
+      }
+      const k = t / BURST_TIME;
+      if (t < 0.1) {
+        ctx.fillStyle = `rgba(255, 255, 255, ${0.95 * (1 - t / 0.1)})`;
+        ctx.beginPath();
+        ctx.arc(x, y, r * 1.8, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.strokeStyle = `rgba(255, 196, 60, ${1 - k})`;
+      ctx.lineWidth = 14 * (1 - k) + 2;
+      ctx.beginPath();
+      ctx.arc(x, y, r * 0.8 + 190 * k, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.save();
+      ctx.globalAlpha = 1 - k * k;
+      ctx.fillStyle = '#ffae3d';
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 2;
+      ctx.lineJoin = 'round';
+      const out = r + 260 * (1 - (1 - k) ** 2);
+      for (let s = 0; s < SPIKES; s++) {
+        const a = at * SPIKE_TURN + (s / SPIKES) * Math.PI * 2;
+        ctx.save();
+        ctx.translate(x + Math.cos(a) * out, y + Math.sin(a) * out);
+        ctx.rotate(a);
+        ctx.beginPath();
+        ctx.moveTo(26, 0);
+        ctx.lineTo(-6, -9);
+        ctx.lineTo(-6, 9);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      }
+      ctx.restore();
+      const size = 60 * (t < 0.12 ? 0.5 + (t / 0.12) * 0.7 : 1.2 - 0.2 * Math.min(1, (t - 0.12) / 0.2));
+      ctx.save();
+      ctx.globalAlpha = k > 0.7 ? (1 - k) / 0.3 : 1;
+      // Under the ball: over it is where the speech bubbles are.
+      ctx.translate(x, y + r + 34 + 20 * k);
+      ctx.rotate(-0.12);
+      ctx.font = `${Math.round(size)}px "Black Han Sans", sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.lineJoin = 'round';
+      ctx.lineWidth = 9;
+      ctx.strokeStyle = '#ffffff';
+      ctx.strokeText('펑!', 0, 0);
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = INK;
+      ctx.strokeText('펑!', 0, 0);
+      ctx.fillStyle = '#ff7a1a';
+      ctx.fillText('펑!', 0, 0);
+      ctx.restore();
+    }
   }
 
   // Twinkles over a glowing member, drawn on top of the ball.
@@ -356,5 +434,5 @@ export function createSpringFx(ctx) {
     ctx.restore();
   }
 
-  return { open, press, drawTriggerSlot, drawSprings, drawCharge, drawChargeSparkles, drawBanner };
+  return { open, press, burst, drawTriggerSlot, drawSprings, drawCharge, drawChargeSparkles, drawBursts, drawBanner };
 }

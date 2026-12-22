@@ -24,7 +24,7 @@ export function createVines(ctx) {
   function onEvent(event, now) {
     if (event.type !== 'vine') return;
     const { vine, ball } = event;
-    if (event.action === 'grab') {
+    if (event.action !== 'release') {
       left.delete(vine);
       caught.set(vine, { angle: Math.atan2(ball.cx - vine.x, ball.cy - vine.y) });
     } else {
