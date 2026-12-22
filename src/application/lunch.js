@@ -2,7 +2,7 @@ import { checkIcon } from '../domain/icon.js';
 import { DEFAULT_MENUS, normalizeMenuName } from '../domain/menu.js';
 import { computeStats } from '../domain/stats.js';
 import { checkTags } from '../domain/tag.js';
-import { DEFAULT_TEAM, parseMember } from '../domain/team.js';
+import { DEFAULT_TEAM, checkLines, parseMember } from '../domain/team.js';
 
 // Use cases for both pages. The store is a plain row store; every rule lives here or in domain/.
 //
@@ -17,7 +17,8 @@ import { DEFAULT_TEAM, parseMember } from '../domain/team.js';
 //   listVotes()               -> [{ id, memberId, menuId, balls, votedOn, createdAt }]
 //   insertVotes(rows)         rows: [{ memberId, menuId, balls, votedOn }]
 //   listMembers()             -> [{ id, name, color, scale, softness, bounce, lines, active }]
-//                             (lines: { pick, wait, drop, bounce, bump, win }, each a list of strings)
+//                             (lines: a list of strings for each of SITUATIONS in domain/team.js)
+//   updateMember(id, patch)   patch: { lines }, holding only the situations that change
 //
 // today() returns 'YYYY-MM-DD' so tests can pin the date.
 export function createLunchService(store, today) {
@@ -40,6 +41,14 @@ export function createLunchService(store, today) {
   return {
     listMenus,
     listMembers,
+
+    // lines: { situation: [line, ...] } for the situations to change; the others stay as they are.
+    // Resolves to the lines as stored.
+    async setMemberLines(id, lines) {
+      const clean = checkLines(lines);
+      await store.updateMember(id, { lines: clean });
+      return clean;
+    },
 
     async addMenu(name) {
       const [menu] = await store.insertMenus([{ name: normalizeMenuName(name, await store.listMenus()), tags: [] }]);

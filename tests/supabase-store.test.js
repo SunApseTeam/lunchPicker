@@ -66,12 +66,24 @@ test('menus carry their tags both ways', async () => {
 
 test('team members come back with their lines grouped by situation', async () => {
   const row = { id: 'jungwon', name: '고정원', color: '#5ab8ff', scale: 1, softness: 0, bounce: 0, active: true,
-    lines_pick: ['p'], lines_wait: ['a'], lines_drop: ['b'], lines_bounce: ['c'], lines_bump: ['d'], lines_win: ['e'], lines_trigger: ['f'], created_at: 't' };
+    lines_pick: ['p'], lines_wait: ['a'], lines_drop: ['b'], lines_bounce: ['c'], lines_bump: ['d'], lines_win: ['e'], lines_trigger: ['f'], lines_swing: ['g'], created_at: 't' };
   const calls = fakeFetch(() => Response.json([row]));
   const [m] = await store().listMembers();
   assert.match(calls[0].url, /\/rest\/v1\/members\?select=\*/);
-  assert.deepEqual(m.lines, { pick: ['p'], wait: ['a'], drop: ['b'], bounce: ['c'], bump: ['d'], win: ['e'], trigger: ['f'] });
+  assert.deepEqual(m.lines, { pick: ['p'], wait: ['a'], drop: ['b'], bounce: ['c'], bump: ['d'], win: ['e'], trigger: ['f'], swing: ['g'] });
   assert.equal(m.active, true);
+});
+
+test('changed lines go out in their own columns only, and a refusal says what to do', async () => {
+  const calls = fakeFetch(() => Response.json([{ id: 'sungmin' }]));
+  await store().updateMember('sungmin', { lines: { wait: ['밥!'], swing: [] } });
+  assert.match(calls[0].url, /\/members\?id=eq\.sungmin/);
+  assert.equal(calls[0].method, 'PATCH');
+  assert.deepEqual(calls[0].body, { lines_wait: ['밥!'], lines_swing: [] });
+  fakeFetch(() => Response.json({ code: '42501' }, { status: 401 }));
+  await assert.rejects(store().updateMember('sungmin', { lines: { wait: ['밥!'] } }), /schema\.sql/);
+  fakeFetch(() => Response.json([]));
+  await assert.rejects(store().updateMember('nobody', { lines: { wait: ['밥!'] } }), /저장하지 못했어요/);
 });
 
 test('a visit keeps who took the team there, and moving it sends the column name', async () => {

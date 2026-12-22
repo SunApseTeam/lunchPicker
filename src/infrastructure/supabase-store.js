@@ -1,6 +1,10 @@
 // Store port on Supabase's REST API (PostgREST) called with fetch, so the page still needs no
 // build step or client library. The row policies in supabase/schema.sql decide what anon may do.
+import { SITUATIONS } from '../domain/team.js';
+
 const PAGE = 1000;
+// Each situation's lines have a column of their own: lines_pick, lines_wait, ...
+const WHENS = Object.keys(SITUATIONS);
 
 const toMenu = (r) => ({ id: r.id, name: r.name, hidden: r.hidden, icon: r.icon ?? null, tags: r.tags ?? [], createdAt: r.created_at });
 const toMember = (r) => ({
@@ -11,7 +15,7 @@ const toMember = (r) => ({
   softness: r.softness,
   bounce: r.bounce,
   active: r.active,
-  lines: { pick: r.lines_pick, wait: r.lines_wait, drop: r.lines_drop, bounce: r.lines_bounce, bump: r.lines_bump, win: r.lines_win, trigger: r.lines_trigger },
+  lines: Object.fromEntries(WHENS.map((when) => [when, r[`lines_${when}`]])),
 });
 const toVisit = (r) => ({
   id: r.id,
@@ -40,7 +44,7 @@ export function createSupabaseStore(url, key) {
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
       if (err.code === '23505') throw new Error('같은 이름의 메뉴가 이미 있어요');
-      throw new Error(`공유 저장소 오류 (${err.code ?? res.status})`);
+      throw Object.assign(new Error(`공유 저장소 오류 (${err.code ?? res.status})`), { code: err.code });
     }
     // Writes without Prefer: return=representation answer with an empty body.
     const text = await res.text();
@@ -89,6 +93,20 @@ export function createSupabaseStore(url, key) {
     },
     async listMembers() {
       return (await request('members?select=*&order=created_at.asc')).map(toMember);
+    },
+    async updateMember(id, { lines }) {
+      const body = Object.fromEntries(Object.entries(lines).map(([when, said]) => [`lines_${when}`, said]));
+      let rows;
+      try {
+        rows = await request(`members?id=eq.${encodeURIComponent(id)}&select=id`, { method: 'PATCH', body, prefer: 'return=representation' });
+      } catch (err) {
+        // Not allowed to write, or no such column: schema.sql has not been run since lines became
+        // editable.
+        if (err.code === '42501' || err.code === 'PGRST204') throw new Error('공유 저장소가 아직 멘트 수정을 받지 않아요. supabase/schema.sql을 한 번 실행해 주세요');
+        throw err;
+      }
+      // An update no row answers to is not an error to the server.
+      if (rows.length === 0) throw new Error('멘트를 저장하지 못했어요');
     },
     async listVotes() {
       return (await getAll('votes?select=*&order=voted_on.desc,created_at.desc')).map(toVote);

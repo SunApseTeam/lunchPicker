@@ -36,6 +36,7 @@
   <link rel="modulepreload" href="src/ui/plinko/geyser.js">
   <link rel="modulepreload" href="src/ui/plinko/ground.js">
   <link rel="modulepreload" href="src/ui/plinko/icon-picker.js">
+  <link rel="modulepreload" href="src/ui/plinko/lines-editor.js">
   <link rel="modulepreload" href="src/ui/plinko/menu-panel.js">
   <link rel="modulepreload" href="src/ui/plinko/render.js">
   <link rel="modulepreload" href="src/ui/plinko/settings-dialog.js">
@@ -213,6 +214,8 @@
     #vote-foot .stepper-mini button:disabled { opacity: .35; cursor: default; }
     #vote-clear { background: var(--accent); color: #fff; border: 0; border-radius: 999px; padding: 6px 14px; font-size: 13px; font-weight: 700; white-space: nowrap; }
     #vote-clear[hidden] { display: none; }
+    #vote-lines { flex: none; background: none; border: 1px solid var(--line); border-radius: 999px; color: var(--muted); padding: 5px 10px; font-size: 12px; font-weight: 700; white-space: nowrap; }
+    #vote-lines:hover { color: var(--accent-text); border-color: var(--accent); }
     #vote-clear:hover { filter: brightness(0.92); }
     #stage-note {
       position: absolute; left: 50%; top: 16px; transform: translateX(-50%); z-index: 4;
@@ -472,6 +475,31 @@
     .tag-label { margin: 12px 0 8px; color: var(--muted); font-size: 12px; }
     .tag-note { color: var(--muted); font-size: 12px; align-self: center; }
     #tag-editor-close { background: var(--yellow); color: var(--ink); border: 0; flex: none; }
+    #lines-editor { width: min(720px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); }
+    #lines-editor[open] { display: flex; flex-direction: column; overflow: hidden; }
+    #lines-team { display: flex; gap: 6px; padding: 8px 22px 12px; overflow-x: auto; flex: none; }
+    #lines-team button {
+      position: relative; flex: none; display: flex; align-items: center; gap: 6px; padding: 4px 12px 4px 4px; min-height: 40px;
+      background: var(--surface); border: 1px solid var(--line); border-radius: 999px; color: var(--muted); font-size: 13px; font-weight: 700;
+    }
+    #lines-team button[aria-pressed="true"] { color: var(--text); border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+    #lines-team img, #lines-team i { width: 30px; height: 30px; border-radius: 50%; object-fit: cover; background: var(--c, var(--line)); }
+    #lines-team .unsaved::after { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+    #lines-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 16px; padding: 4px 22px 8px; overflow-y: auto; min-height: 0; }
+    #lines-fields label { display: grid; gap: 5px; align-content: start; font-weight: 700; font-size: 14px; }
+    #lines-fields textarea {
+      width: 100%; box-sizing: border-box; min-height: 92px; resize: vertical; background: var(--surface); color: var(--text);
+      border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; font: inherit; font-size: 16px; font-weight: 400; line-height: 1.5;
+    }
+    #lines-fields textarea:focus { outline: 2px solid var(--mint); border-color: transparent; }
+    #lines-foot { align-items: center; border-top: 1px solid var(--line); flex: none; }
+    #lines-note { flex: 1; min-width: 0; margin: 0; color: var(--muted); font-size: 12px; }
+    #lines-note.error { color: var(--accent-text); font-weight: 700; }
+    #lines-discard { background: none; border: 1px solid var(--line); color: var(--muted); flex: none; }
+    #lines-discard[hidden] { display: none; }
+    #lines-save { background: var(--yellow); color: var(--ink); border: 0; flex: none; }
+    #lines-save:disabled { opacity: .45; cursor: default; }
+    @media (max-width: 560px) { #lines-fields { grid-template-columns: 1fr; } }
     .credit { color: var(--muted); font-size: 12px; }
     .credit b { color: var(--text); font-weight: 700; }
     .search { position: relative; display: block; margin-bottom: 6px; }
@@ -630,7 +658,7 @@
     </div>
   </main>
   <div id="vote-picker" hidden role="dialog" aria-labelledby="vote-who">
-    <header><h3 id="vote-who"></h3><button type="button" id="vote-clear" hidden>투표 취소</button><button type="button" id="vote-close" aria-label="닫기">×</button></header>
+    <header><h3 id="vote-who"></h3><button type="button" id="vote-lines" title="말풍선 멘트 고치기">💬 멘트</button><button type="button" id="vote-clear" hidden>투표 취소</button><button type="button" id="vote-close" aria-label="닫기">×</button></header>
     <div id="vote-rec" hidden></div>
     <div id="vote-taken"></div>
     <input id="vote-search" type="search" autocomplete="off" placeholder="메뉴 검색 · 초성 ㄱㅊ" aria-label="메뉴 검색">
@@ -692,6 +720,21 @@
     <footer class="dialog-foot">
       <span class="tag-note">태그는 없어도 돼요. 검색과 아이콘, 통계에 쓰여요</span>
       <button id="tag-editor-close">완료</button>
+    </footer>
+  </dialog>
+  <dialog id="lines-editor" aria-labelledby="lines-title">
+    <header class="dialog-head">
+      <h2 id="lines-title">멘트 고치기</h2>
+      <button type="button" id="lines-dismiss" class="icon" aria-label="닫기" title="닫기">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
+    </header>
+    <div id="lines-team" role="group" aria-label="누구의 멘트"></div>
+    <div id="lines-fields"></div>
+    <footer class="dialog-foot" id="lines-foot">
+      <p id="lines-note" role="status"></p>
+      <button type="button" id="lines-discard" hidden>버리고 닫기</button>
+      <button type="button" id="lines-save">저장</button>
     </footer>
   </dialog>
   <div id="toast" role="status" aria-live="polite"></div>

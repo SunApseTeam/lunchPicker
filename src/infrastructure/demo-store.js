@@ -65,10 +65,15 @@ function sampleRows(today) {
 
 export function createDemoStore() {
   const { menus, visits, votes } = sampleRows(new Date());
+  const members = DEFAULT_TEAM.map((m) => ({ ...m }));
   let n = 0;
   return {
     async listMembers() {
-      return DEFAULT_TEAM;
+      return members.map((m) => ({ ...m }));
+    },
+    async updateMember(id, { lines }) {
+      const member = members.find((m) => m.id === id);
+      member.lines = { ...member.lines, ...lines };
     },
     async listMenus() {
       return menus.map((m) => ({ ...m }));

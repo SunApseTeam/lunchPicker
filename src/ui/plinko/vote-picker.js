@@ -12,12 +12,13 @@ import { $, escapeHtml } from '../shared/dom.js';
 // it is a sheet rising from the bottom. At the top, a suggestion for this member worked out from
 // what they and the team picked before (domain/recommend.js), of the kind drawn for them today,
 // with why, and a short look at their picks: one press votes for it, and ↻ shows the next kind.
+// The 💬 button at the top opens the member's lines to edit (see lines-editor.js).
 // Where each member is in their suggestions is kept while the page is open.
 //
 // open(member, at, state): at is the face's centre and radius in page pixels; state is
 // { menus, vote, tally, faceUrl, recommendation } with vote the member's own ({ menuId, count })
 // or null, tally the voted menus as from votes.tally() and recommendation as from recommend().
-export function createVotePicker({ onVote, onAdd, onRevive, onCount, onClear }) {
+export function createVotePicker({ onVote, onAdd, onRevive, onCount, onClear, onLines }) {
   const root = $('#vote-picker');
   const input = $('#vote-search');
   let member = null;
@@ -194,6 +195,10 @@ export function createVotePicker({ onVote, onAdd, onRevive, onCount, onClear }) 
       const m = member;
       close();
       onClear(m);
+    } else if (target.id === 'vote-lines') {
+      const m = member;
+      close();
+      onLines(m);
     } else if (target.id === 'vote-close') close();
   });
   input.addEventListener('input', () => {

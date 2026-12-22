@@ -41,9 +41,16 @@ export function createLocalStore() {
   };
 
   return {
-    // The team is only kept in the shared store; this browser uses the built-in one.
+    // The team is only kept in the shared store; this browser uses the built-in one, with the
+    // lines changed here (state.lines: member id -> { situation: [line, ...] }).
     async listMembers() {
-      return DEFAULT_TEAM;
+      fresh();
+      return DEFAULT_TEAM.map((m) => ({ ...m, lines: { ...m.lines, ...state.lines?.[m.id] } }));
+    },
+    async updateMember(id, { lines }) {
+      fresh();
+      state.lines = { ...state.lines, [id]: { ...state.lines?.[id], ...lines } };
+      save();
     },
     async listMenus() {
       fresh();

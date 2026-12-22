@@ -3,8 +3,9 @@ import assert from 'node:assert/strict';
 import { BALL } from '../src/domain/settings.js';
 import { DT, boardWidth, createBoard, equalWidths, mulberry32, randomBumpers } from '../src/domain/physics.js';
 import { createRound, stepRound } from '../src/domain/round.js';
-import { DEFAULT_TEAM as TEAM, SITUATIONS, memberPhysics, parseMember } from '../src/domain/team.js';
+import { DEFAULT_TEAM as TEAM, MAX_LINES, MAX_LINE_LENGTH, SITUATIONS, checkLines, memberPhysics, parseMember } from '../src/domain/team.js';
 import { createLunchService } from '../src/application/lunch.js';
+import { createDemoStore } from '../src/infrastructure/demo-store.js';
 
 test('every member fits the board the settings size was built for', () => {
   for (const size of [24, 40, BALL.size, 56]) {
@@ -53,6 +54,25 @@ test('the team comes from the store, skipping inactive rows, and an empty table 
   const lunch = (members) => createLunchService({ listMembers: async () => members }, () => '2026-11-04');
   assert.deepEqual((await lunch(rows).listMembers()).map((m) => m.id), [TEAM[0].id]);
   assert.equal((await lunch([]).listMembers()).length, TEAM.length);
+});
+
+test('typed lines are tidied, and too long, too many or misplaced ones are refused', () => {
+  assert.deepEqual(checkLines({ wait: ['  밥   먹자 ', '', '밥 먹자', '가자'], win: [' '] }), { wait: ['밥 먹자', '가자'], win: [] });
+  assert.deepEqual(checkLines({ drop: ['가'.repeat(MAX_LINE_LENGTH)] }).drop.length, 1);
+  assert.throws(() => checkLines({ drop: ['가'.repeat(MAX_LINE_LENGTH + 1)] }), /20자/);
+  assert.throws(() => checkLines({ drop: Array.from({ length: MAX_LINES + 1 }, (_, i) => `${i}`) }), /8개/);
+  assert.throws(() => checkLines({ name: ['x'] }), /모르는 상황/);
+});
+
+test('changing one situation keeps the others, and emptying it brings the built-in lines back', async () => {
+  const lunch = createLunchService(createDemoStore(), () => '2026-12-22');
+  const read = async () => (await lunch.listMembers()).find((m) => m.id === 'sungmin').lines;
+  const before = await read();
+  await lunch.setMemberLines('sungmin', { wait: ['밥!', ''] });
+  assert.deepEqual(await read(), { ...before, wait: ['밥!'] });
+  await lunch.setMemberLines('sungmin', { wait: [''] });
+  assert.ok((await read()).wait.length > 0);
+  await assert.rejects(lunch.setMemberLines('sungmin', { wait: ['가'.repeat(30)] }), /20자/);
 });
 
 test('when the whole team votes, every ball, at its member’s size and bounce, takes a slot of its own', () => {
