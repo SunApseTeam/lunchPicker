@@ -11,7 +11,7 @@ const N = 6;
 const MAPS = { meadow: [], beach: ['nest'], snow: ['drift'], night: ['moon'], canyon: ['vines'], kitchen: ['wok', 'bell'], park: ['cannon', 'wheel'], factory: ['belts', 'lever'] };
 
 for (const [map, features] of Object.entries(MAPS)) {
-  test(`rounds on ${map} end with a winner and nothing still going on`, () => {
+  test(`rounds on ${map} end with a winner, everyone down and nothing still going on`, () => {
     for (const seed of [1, 2]) {
       const rng = mulberry32(seed * 31);
       const width = boardWidth(N);
@@ -21,7 +21,9 @@ for (const [map, features] of Object.entries(MAPS)) {
       for (let i = 0; i < 90 / DT && !round.done; i++) {
         stepRound(round, (e) => {
           if (e.type === 'touch') goes.set(e.device, (goes.get(e.device) ?? 0) + 1);
-          if (e.type === 'done') assert.ok(!gimmicksBusy(round.world), 'called over something still going on');
+          if (e.type !== 'done') return;
+          assert.ok(!gimmicksBusy(round.world), 'called over something still going on');
+          assert.ok(round.world.balls.every((b) => b.zone !== null), 'called while someone was still falling');
         });
       }
       assert.ok(round.done, `seed ${seed} finished`);

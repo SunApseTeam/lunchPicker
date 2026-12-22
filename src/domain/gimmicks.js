@@ -85,8 +85,9 @@ export function randomField(features, rng, width = GEOMETRY.width, rows = GEOMET
   }
   field.belts = features.includes('belts') ? randomBelts(rng, width, rows, rowY) : [];
   for (const b of field.belts) {
-    // Room for a ball to ride along on top and to fall off the ends.
-    taken.push((x, y) => y > b.y - 150 && y < b.y + 50 && x > b.x0 - (y > b.y ? 145 : 70) && x < b.x1 + (y > b.y ? 145 : 70));
+    // Room for a ball to ride along on top and to fall off the ends, past what stands in the row
+    // above too: a ball wedged between a belt's end and a mushroom stays there for good.
+    taken.push((x, y) => y > b.y - 150 && y < b.y + 50 && x > b.x0 - (y > b.y ? 145 : 110) && x < b.x1 + (y > b.y ? 145 : 110));
   }
   const devices = [];
   field.devices = devices;

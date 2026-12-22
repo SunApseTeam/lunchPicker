@@ -237,3 +237,21 @@ test('which slots win changes nothing about who is carried off, swapped or throw
     assert.deepEqual(one, play(features, [N - 1]));
   }
 });
+
+test('a ball fits between the end of a belt and whatever stands beside it', () => {
+  for (const players of [2, 3, 6, 8]) {
+    const width = boardWidth(players + 1);
+    for (let seed = 1; seed <= 300; seed++) {
+      const rng = mulberry32(seed);
+      const board = createBoard(equalWidths(players + 1), BALL.size, randomBumpers(rng, width), null, g.pegRows, randomField(['swap', 'belts', 'lever'], rng, width));
+      const beside = [...board.devices.filter((d) => d.solid), ...board.pegs];
+      for (const belt of board.belts) {
+        for (const o of beside) {
+          if (o.x >= belt.x0 && o.x <= belt.x1) continue;
+          const gap = Math.hypot(o.x - (o.x < belt.x0 ? belt.x0 : belt.x1), o.y - belt.y) - o.r;
+          assert.ok(gap > 2 * BALL.size, `${players} players, seed ${seed}: ${gap.toFixed(0)} left beside a ${o.kind}`);
+        }
+      }
+    }
+  }
+});
